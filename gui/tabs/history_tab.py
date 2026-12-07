@@ -9,20 +9,13 @@ with export/import functionality and auto-save support.
 ================================================================================
 """
 
-import json
 import logging
 import threading
 from datetime import datetime
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
-    QPushButton, QLabel, QTableWidget, QTableWidgetItem,
-    QHeaderView, QTabWidget, QAbstractItemView,
-    QMessageBox, QFileDialog, QFrame, QGridLayout,
-    QComboBox, QScrollArea, QSizePolicy
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget, QAbstractItemView, QMessageBox, QFileDialog, QFrame, QGridLayout, QComboBox
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtGui import QColor
 
 from core.signals import signals
 from core.config import get_config

@@ -19,29 +19,15 @@ Advanced FITS/XISF image viewer with:
 import logging
 import os
 from collections import OrderedDict
-from functools import lru_cache
-from pathlib import Path
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QComboBox, QFrame, QTableWidget, QTableWidgetItem,
-    QFileDialog, QHeaderView, QSplitter, QGroupBox,
-    QGridLayout, QSizePolicy, QCheckBox, QSlider,
-    QListWidget, QListWidgetItem, QDialog, QStatusBar,
-    QScrollArea, QToolBar, QSpinBox, QAbstractItemView
-)
-from PyQt6.QtCore import (
-    Qt, QTimer, QThread, pyqtSignal, QSize, QRectF, QPointF
-)
-from PyQt6.QtGui import (
-    QFont, QImage, QPixmap, QPainter, QColor, QPen, QBrush,
-    QKeySequence, QShortcut, QAction, QWheelEvent
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QFrame, QTableWidget, QTableWidgetItem, QFileDialog, QHeaderView, QSplitter, QGroupBox, QGridLayout, QCheckBox, QListWidget, QDialog, QAbstractItemView
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QImage, QPixmap, QColor, QKeySequence, QShortcut
 
 from core.config import get_config
 from core.i18n import get_lang
 from core.signals import signals
-from gui.theme import COLORS, get_mono_font
+from gui.theme import COLORS
 from gui.tooltips import get_tip
 
 logger = logging.getLogger(__name__)

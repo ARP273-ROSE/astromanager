@@ -13,15 +13,9 @@ import logging
 import os
 from pathlib import Path
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QPushButton, QLabel, QTableWidget, QTableWidgetItem,
-    QHeaderView, QTabWidget, QAbstractItemView,
-    QFrame, QComboBox, QFileDialog, QMessageBox,
-    QScrollArea, QSizePolicy, QSplitter
-)
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel, QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget, QAbstractItemView, QFrame, QComboBox, QFileDialog, QMessageBox
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QColor
 
 from core.config import get_config
 from core.i18n import get_lang

@@ -15,11 +15,9 @@ from pathlib import Path
 from datetime import datetime, timedelta
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from typing import Dict, List, Optional, Any, Set, Tuple
+from typing import Dict, List, Optional, Any, Set
 
-from .header_editor import (
-    read_header, get_header_value, scan_directory, detect_file_type
-)
+from .header_editor import read_header, get_header_value, scan_directory
 
 logger = logging.getLogger(__name__)
 

@@ -13,10 +13,8 @@ import json
 import csv
 import logging
 import threading
-from pathlib import Path
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, List, Any, Optional, Tuple
-from collections import defaultdict
 
 from core.database import get_db
 

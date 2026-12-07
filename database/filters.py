@@ -20,7 +20,6 @@ Askar, Meade, Sightron, STC, Thousand Oaks, Hutech/IDAS, Skywatcher, Orion,
 Custom Scientific, Thorlabs, Edmund Optics, Omega Optical, Semrock).
 """
 
-import re
 import logging
 from typing import Dict, Optional, Any, List
 

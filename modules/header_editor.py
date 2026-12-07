@@ -20,7 +20,6 @@ from datetime import datetime
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Dict, List, Optional, Tuple, Any, Callable
 
-import numpy as np
 
 try:
     from defusedxml import ElementTree as SafeET

@@ -16,21 +16,13 @@ import logging
 import threading
 from datetime import datetime
 
-from PyQt6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QTabWidget, QTextEdit, QProgressBar, QLabel,
-    QMenuBar, QMenu, QStatusBar, QSplitter,
-    QMessageBox, QDialog, QDialogButtonBox,
-    QApplication, QPushButton, QFrame,
-    QGroupBox, QFormLayout, QSpinBox, QDoubleSpinBox,
-    QLineEdit, QCheckBox, QComboBox, QScrollArea
-)
-from PyQt6.QtCore import Qt, QTimer, QUrl, QProcess, pyqtSignal
+from PyQt6.QtWidgets import QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QTextEdit, QProgressBar, QLabel, QSplitter, QMessageBox, QDialog, QDialogButtonBox, QApplication, QPushButton, QGroupBox, QFormLayout, QSpinBox, QDoubleSpinBox, QLineEdit, QCheckBox, QComboBox, QScrollArea
+from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QFont, QTextCursor, QAction, QIcon, QDesktopServices
 
 from core.config import get_config
 from core.signals import signals
-from gui.theme import apply_cosmic_theme, apply_fixed_style, create_cosmic_cursor, COLORS
+from gui.theme import apply_fixed_style, create_cosmic_cursor, COLORS
 
 logger = logging.getLogger(__name__)
 

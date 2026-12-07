@@ -10,14 +10,9 @@ Integrates flat_manager.py for flat frame management.
 """
 
 import os
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
-    QPushButton, QLabel, QLineEdit, QFileDialog,
-    QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit,
-    QMessageBox, QAbstractItemView, QProgressBar
-)
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QPushButton, QLineEdit, QFileDialog, QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit, QMessageBox, QAbstractItemView, QProgressBar
+from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtGui import QColor
 
 from core.signals import signals
 from core.config import get_config

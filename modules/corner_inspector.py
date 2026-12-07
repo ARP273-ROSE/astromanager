@@ -24,7 +24,6 @@ Requires numpy.  PyQt6 is feature-gated (annotation rendering only).
 """
 
 import logging
-import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np

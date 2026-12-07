@@ -15,7 +15,7 @@ import logging
 import threading
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Callable, Any, Optional, Dict, List
+from typing import Any, Optional, Dict, List
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -1317,7 +1317,6 @@ class UnifiedWorker(QThread):
     def _handle_disk_analysis(self, params: Dict) -> Dict:
         """Handle disk space analysis job with enriched file tracking."""
         import os
-        import time as _time
         folder = params.get('folder', '')
 
         print(f"💾 Analyzing disk space in: {folder}")

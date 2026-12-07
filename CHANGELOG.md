@@ -7,6 +7,11 @@
   every file, calibration included, when a single worker was used).
 - The LaTeX report is compiled without changing the working directory of the application.
 - Manuals (FR/EN) and their screenshots follow the four groups of tabs and the single console.
+- **Command line: the LaTeX/PDF report is complete again.** `--folder` runs stopped the LaTeX report on an
+  undefined setting and fell back to the short PDF.
+- Clean-up: the old stand-alone window and interactive prompts of the analysis engine, which nothing
+  could reach any more, are removed (3,800 lines, including a code path that installed packages with
+  `pip`), together with about 160 unused imports across the application.
 
 ## 1.5.5 — 2026-12-07
 

@@ -10,7 +10,7 @@ from N.I.N.A. exposure data or observation history.
 """
 
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 

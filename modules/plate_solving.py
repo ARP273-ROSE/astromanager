@@ -22,7 +22,7 @@ import glob
 import time
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Callable
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 

@@ -23,7 +23,7 @@ Pure logic module — no GUI code.  Uses only numpy.
 """
 
 import logging
-from typing import Dict, Optional
+from typing import Dict
 
 try:
     import numpy as np

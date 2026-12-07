@@ -20,7 +20,7 @@ Pure logic module — no GUI code.  Uses only numpy (scipy optional).
 
 import logging
 import math
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Tuple
 
 import numpy as np
 

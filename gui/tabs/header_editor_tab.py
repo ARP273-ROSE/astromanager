@@ -14,14 +14,9 @@ import shutil
 import threading
 from pathlib import Path
 from datetime import datetime
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
-    QPushButton, QLabel, QLineEdit, QFileDialog, QComboBox,
-    QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit,
-    QMessageBox, QAbstractItemView, QCheckBox
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QPushButton, QLabel, QLineEdit, QFileDialog, QComboBox, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QAbstractItemView, QCheckBox
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QColor
+from PyQt6.QtGui import QColor
 
 from core.workers import UnifiedWorker, WorkerJob, JobType
 from core.signals import signals

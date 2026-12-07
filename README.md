@@ -512,7 +512,7 @@ python astromanager.py --debug                            # Debug logging
 ```
 astromanager/
 ├── astromanager.py              # Main launcher (GUI + CLI)
-├── fits_analyser_gui.py         # Core analysis engine (19k+ lines)
+├── fits_analyser_gui.py         # Core analysis engine (15k lines)
 ├── requirements.txt             # Python dependencies
 ├── launch.bat / launch.sh       # Portable launchers (local venv)
 ├── run.bat / run.sh             # Legacy launchers

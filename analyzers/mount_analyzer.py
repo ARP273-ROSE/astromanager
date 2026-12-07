@@ -11,7 +11,7 @@ time stability, environment correlation, and quality rating.
 
 import math
 import logging
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any
 
 logger = logging.getLogger(__name__)
 

@@ -10,7 +10,6 @@ Officina Stellare, Sharpstar, Astro-Physics, Astro-Tech, iOptron, Bresser,
 Hubble Optics, Tecnosky, Tele Vue, BORG, Unistellar, Vaonis, Dwarf Lab, and more.
 """
 
-import re
 import logging
 from typing import Dict, Optional, Any
 

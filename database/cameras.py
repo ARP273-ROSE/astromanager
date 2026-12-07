@@ -10,7 +10,6 @@ Canon, Nikon, Sony, Fujifilm, Pentax, Olympus/OM System, Panasonic DSLRs/mirrorl
 and Sony IMX sensor references.
 """
 
-import re
 import logging
 from typing import Dict, Optional, Any
 

@@ -11,7 +11,6 @@ Uses astropy for precise solar position calculations.
 """
 
 import logging
-import math
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 

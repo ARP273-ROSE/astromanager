@@ -25,11 +25,10 @@ Pure logic module — no GUI code.
 
 import logging
 import math
-import os
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 

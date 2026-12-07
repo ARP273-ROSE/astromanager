@@ -11,7 +11,6 @@ __new__/__init__, which conflicts with PyQt6's QObject on Python 3.13+).
 """
 
 from PyQt6.QtCore import QObject, pyqtSignal
-from typing import Dict, Any
 
 
 class GlobalSignalBus(QObject):

@@ -15,18 +15,11 @@ import os
 import time
 import shutil
 import threading
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
-    QPushButton, QLabel, QLineEdit, QFileDialog,
-    QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit,
-    QProgressBar, QMessageBox, QAbstractItemView, QComboBox,
-    QCheckBox, QTabWidget, QScrollArea, QFrame, QSizePolicy
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QPushButton, QLabel, QLineEdit, QFileDialog, QTableWidget, QTableWidgetItem, QHeaderView, QTextEdit, QProgressBar, QMessageBox, QComboBox, QCheckBox, QTabWidget, QScrollArea, QFrame
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtGui import QColor
 
 from core.workers import UnifiedWorker, WorkerJob, JobType
-from core.signals import signals
 from gui.theme import get_mono_font
 from core.config import get_config
 from core.i18n import get_lang

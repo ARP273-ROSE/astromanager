@@ -14,7 +14,7 @@ import re
 import math
 import logging
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from parsers.base_parser import (
     ParseResult,

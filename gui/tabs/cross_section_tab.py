@@ -20,23 +20,14 @@ import os
 import csv
 from pathlib import Path
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QComboBox, QFrame, QGroupBox, QGridLayout, QSizePolicy,
-    QCheckBox, QFileDialog, QSplitter, QTabWidget, QSpinBox,
-    QTableWidget, QTableWidgetItem, QHeaderView, QToolBar
-)
-from PyQt6.QtCore import (
-    Qt, QTimer, QThread, pyqtSignal, QPointF, QLineF
-)
-from PyQt6.QtGui import (
-    QFont, QImage, QPixmap, QPainter, QColor, QPen, QCursor
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QFrame, QFileDialog, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QPointF
+from PyQt6.QtGui import QImage, QPixmap, QPainter, QColor, QPen
 
 from core.config import get_config
 from core.i18n import get_lang
 from core.signals import signals
-from gui.theme import COLORS, get_mono_font
+from gui.theme import COLORS
 from gui.tooltips import get_tip
 
 logger = logging.getLogger(__name__)

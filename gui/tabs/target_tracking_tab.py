@@ -17,8 +17,8 @@ from PyQt6.QtWidgets import (
     QHeaderView, QTextEdit, QTabWidget, QAbstractItemView,
     QMessageBox, QSpinBox
 )
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtGui import QColor
 
 from core.signals import signals
 from core.config import get_config

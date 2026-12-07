@@ -16,17 +16,9 @@ Advanced analytics dashboard with 6 sub-tabs:
 
 import logging
 import os
-from datetime import datetime
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QLabel,
-    QPushButton, QLineEdit, QComboBox, QFrame, QTableWidget,
-    QTableWidgetItem, QTextEdit, QDateEdit, QFileDialog,
-    QProgressBar, QHeaderView, QSplitter, QGroupBox,
-    QGridLayout, QSizePolicy, QCheckBox, QSpinBox
-)
-from PyQt6.QtCore import Qt, QTimer, QDate, QThread, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QTabWidget, QLabel, QPushButton, QLineEdit, QComboBox, QFrame, QTableWidget, QTableWidgetItem, QTextEdit, QDateEdit, QFileDialog, QProgressBar
+from PyQt6.QtCore import QTimer, QDate, QThread, pyqtSignal
 
 from core.config import get_config
 from core.i18n import get_lang

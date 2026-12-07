@@ -12,21 +12,14 @@ frames, validate completeness, and export with copy/symlink/list modes.
 ================================================================================
 """
 
-import os
 import time
 from collections import defaultdict
 from pathlib import Path
 from typing import List, Optional
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox,
-    QPushButton, QLabel, QLineEdit, QFileDialog, QDoubleSpinBox,
-    QComboBox, QTextEdit, QTreeWidget, QTreeWidgetItem, QTableWidget,
-    QTableWidgetItem, QHeaderView, QProgressBar, QSplitter, QFrame,
-    QSizePolicy, QAbstractItemView, QListWidget, QListWidgetItem,
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox, QPushButton, QLabel, QLineEdit, QFileDialog, QDoubleSpinBox, QComboBox, QTextEdit, QTreeWidget, QTreeWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QProgressBar, QSplitter, QFrame, QAbstractItemView, QListWidget, QListWidgetItem
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QBrush
+from PyQt6.QtGui import QColor, QBrush
 
 from core.config import get_config
 from gui.theme import COLORS, get_mono_font

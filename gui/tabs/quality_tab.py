@@ -16,7 +16,7 @@ import math
 import os
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox,
@@ -26,13 +26,12 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox, QSizePolicy, QGridLayout, QScrollArea,
     QApplication, QMessageBox
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer
-from PyQt6.QtGui import QColor, QFont, QBrush, QPainter, QPen
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QColor, QBrush, QPainter, QPen
 
 from core.config import get_config
 from core.i18n import get_lang
-from core.signals import signals
-from gui.theme import COLORS, get_mono_font
+from gui.theme import COLORS
 
 logger = logging.getLogger(__name__)
 

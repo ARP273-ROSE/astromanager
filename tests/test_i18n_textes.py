@@ -24,8 +24,7 @@ from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 
 #: modules dont les textes s'affichent dans l'application. fits_analyser_gui.py
-#: n'y figure pas : c'est le moteur d'analyse (plus une ancienne interface
-#: autonome, FitsAnalyserGUI, que l'application n'ouvre jamais).
+#: n'y figure pas : c'est le moteur d'analyse, sans interface.
 SOURCES = ['astromanager.py', 'shortcut_helper.py', 'gui']
 
 METHODES = {'setText', 'setWindowTitle', 'setToolTip', 'setPlaceholderText',

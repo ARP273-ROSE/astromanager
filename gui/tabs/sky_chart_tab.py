@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QLabel, QCheckBox, QComboBox, QFileDialog,
     QSizePolicy, QFrame
 )
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer
+from PyQt6.QtCore import pyqtSignal, QTimer
 
 # NOTE: matplotlib is imported LAZILY inside the methods that actually build
 # the canvas / draw the chart (see _init_ui, _draw_milky_way, _draw_labels),

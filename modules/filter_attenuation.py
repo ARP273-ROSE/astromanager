@@ -24,7 +24,7 @@ Pure logic module -- no GUI code.  Requires numpy; scipy.stats optional.
 
 import logging
 import math
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Tuple
 
 import numpy as np
 

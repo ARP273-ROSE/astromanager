@@ -12,14 +12,8 @@ Sub-tabs for folders, profiles, and options with airy layout.
 
 import os
 import threading
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox,
-    QPushButton, QLabel, QLineEdit, QFileDialog, QRadioButton,
-    QButtonGroup, QTextEdit, QTabWidget, QScrollArea, QFrame,
-    QSizePolicy, QSpacerItem
-)
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox, QPushButton, QLabel, QLineEdit, QFileDialog, QRadioButton, QButtonGroup, QTextEdit, QTabWidget, QScrollArea, QFrame
+from PyQt6.QtCore import pyqtSignal
 
 from core.workers import UnifiedWorker, WorkerJob, JobType
 from core.signals import signals

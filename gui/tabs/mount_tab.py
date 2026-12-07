@@ -12,15 +12,8 @@ FFT periodic error, target segments, quality rating.
 import logging
 from pathlib import Path
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QPushButton, QLabel, QTableWidget, QTableWidgetItem,
-    QHeaderView, QAbstractItemView,
-    QFrame, QComboBox, QFileDialog, QMessageBox,
-    QSplitter, QSizePolicy
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QFrame, QComboBox, QFileDialog, QMessageBox, QSplitter
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QColor, QFont
 
 from core.config import get_config
 from core.i18n import get_lang

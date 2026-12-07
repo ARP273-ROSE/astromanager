@@ -11,14 +11,8 @@ cameras, telescopes, filters, and astronomical targets.
 
 import logging
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QLabel, QTableWidget, QTableWidgetItem,
-    QHeaderView, QTabWidget, QAbstractItemView,
-    QLineEdit, QComboBox
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget, QAbstractItemView, QLineEdit, QComboBox
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont
 
 from core.config import get_config
 from core.i18n import get_lang

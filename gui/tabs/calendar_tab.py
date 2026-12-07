@@ -16,15 +16,9 @@ from collections import defaultdict
 
 import numpy as np
 
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
-    QPushButton, QLabel, QSpinBox, QComboBox,
-    QFrame, QGridLayout, QScrollArea, QStackedWidget,
-    QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog,
-    QButtonGroup, QRadioButton, QSizePolicy
-)
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QPushButton, QLabel, QSpinBox, QComboBox, QFrame, QGridLayout, QStackedWidget, QTableWidget, QTableWidgetItem, QHeaderView, QFileDialog, QButtonGroup, QRadioButton, QSizePolicy
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer
-from PyQt6.QtGui import QColor, QFont, QPixmap, QPainter
+from PyQt6.QtGui import QColor
 
 from core.config import get_config
 from core.database import get_db
@@ -1035,7 +1029,6 @@ class CalendarTab(QWidget):
             return
 
         from matplotlib.colors import LinearSegmentedColormap
-        import matplotlib.pyplot as plt
 
         self._fig.clear()
         ax = self._fig.add_subplot(111)

@@ -10,15 +10,7 @@ overrides, rename with NINA pattern, optionally organize into directory tree.
 """
 
 import os
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox,
-    QPushButton, QLabel, QLineEdit, QFileDialog, QRadioButton,
-    QButtonGroup, QTextEdit, QTabWidget, QScrollArea, QFrame,
-    QComboBox, QTableWidget, QTableWidgetItem, QHeaderView,
-    QSizePolicy, QSpacerItem, QAbstractItemView
-)
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox, QPushButton, QLabel, QLineEdit, QFileDialog, QRadioButton, QButtonGroup, QTextEdit, QTabWidget, QScrollArea, QFrame, QComboBox, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
 
 from core.workers import UnifiedWorker, WorkerJob, JobType
 from core.signals import signals

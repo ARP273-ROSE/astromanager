@@ -554,8 +554,6 @@ class TargetResolver:
         Returns:
             Standardized result dict or None
         """
-        import urllib.request
-        import urllib.error
 
         # Determine which VizieR catalog(s) to search based on name prefix
         catalogs_to_search = self._select_vizier_catalogs(name)

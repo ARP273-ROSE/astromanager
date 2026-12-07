@@ -14,7 +14,7 @@ import json
 import math
 import logging
 from datetime import datetime, timedelta
-from typing import Dict, Optional, List, Tuple
+from typing import Dict, Optional, List
 
 logger = logging.getLogger(__name__)
 

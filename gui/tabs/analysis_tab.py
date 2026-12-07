@@ -13,20 +13,13 @@ import html
 import os
 import shutil
 import sys
-from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox,
-    QPushButton, QLabel, QLineEdit, QFileDialog, QSpinBox,
-    QComboBox, QTextEdit, QTabWidget, QFrame, QSplitter,
-    QSizePolicy, QDialog, QDialogButtonBox, QTableWidget,
-    QTableWidgetItem, QHeaderView, QAbstractItemView
-)
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QTextCursor, QFont
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QCheckBox, QPushButton, QLabel, QLineEdit, QFileDialog, QSpinBox, QTextEdit, QTabWidget, QDialog, QDialogButtonBox, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
+from PyQt6.QtCore import QTimer
 
 from core.workers import UnifiedWorker, WorkerJob, JobType
 from core.signals import signals
 from core.config import get_config
-from gui.theme import get_mono_font, prettify_filter_name
+from gui.theme import prettify_filter_name
 
 
 class AnalysisTab(QWidget):

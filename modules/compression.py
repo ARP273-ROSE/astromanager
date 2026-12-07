@@ -13,7 +13,6 @@ Supports all compression formats and conversions:
 """
 
 import os
-import sys
 import struct
 import zlib
 import hashlib
