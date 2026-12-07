@@ -112,6 +112,8 @@ def test_second_analysis_does_not_open_any_file(tmp_path, store, monkeypatch, ca
         return {t: sorted(f['name'] for f in d['files']) for t, d in result[0].items()}
     assert shape(first) == shape(second)
     assert sum(len(v) for v in shape(second).values()) == 18
+    # the counter is the number of LIGHT frames kept, on one core as on several
+    assert first[1]['total_files'] == second[1]['total_files'] == 18
 
 
 def test_same_result_without_the_cache(tmp_path, store, monkeypatch, capsys):
@@ -187,3 +189,18 @@ def test_electrons_per_adu():
     assert cameras.electrons_per_adu({'EGAIN': 0.33, 'GAIN': 100}, spec) == 0.33
     assert cameras.electrons_per_adu({}, {'gain': 1.4, 'full_well': 40000}) == 1.4
     assert cameras.electrons_per_adu({}, None) == 1.0
+
+
+def test_no_filter_pattern_is_listed_twice():
+    import ast
+    tree = ast.parse(Path(fag.__file__).read_text(encoding='utf-8'))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            keys = [k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)]
+            twice = {k for k in keys if keys.count(k) > 1 and 'LUM' in k}
+            assert not twice, twice
+
+
+def test_report_compilation_leaves_the_working_directory_alone():
+    source = Path(fag.__file__).read_text(encoding='utf-8')
+    assert 'os.chdir(' not in source

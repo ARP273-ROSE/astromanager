@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Tools → Clear Header Cache**: empties the cache of headers kept by the analysis.
+- The count of analysed files is the number of light frames on one core as on several (it counted
+  every file, calibration included, when a single worker was used).
+- The LaTeX report is compiled without changing the working directory of the application.
+- Manuals (FR/EN) and their screenshots follow the four groups of tabs and the single console.
+
 ## 1.5.5 — 2026-12-07
 
 ### Interface

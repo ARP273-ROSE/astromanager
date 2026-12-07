@@ -9759,7 +9759,6 @@ def analyze_folder_recursive(root_folder, workers=1, check_abort=None):
         for file in fits_files_iter:
             if check_abort and callable(check_abort) and check_abort():
                 return None
-            global_data['total_files'] += 1
             processed_count += 1
             
             # Report progress to GUI
@@ -9799,6 +9798,7 @@ def analyze_folder_recursive(root_folder, workers=1, check_abort=None):
                 
                 # Store file for this filter of this target
                 files_by_target_filter[target][basic_info['filter']].append(file)
+                global_data['total_files'] += 1  # LIGHT frames kept, as in the parallel path
             
     
     # Print Phase 3 summary
@@ -13697,9 +13697,8 @@ def generate_latex_report(data_by_target, global_data, output_folder):
         print(f"📄 Found LaTeX: {latex_exe}")
         print("📄 Compiling LaTeX to PDF...")
         
-        # Change to output directory
-        original_dir = os.getcwd()
-        os.chdir(output_folder)
+        # pdflatex runs in the output folder; the working directory of the
+        # application itself is left alone (other threads rely on it).
         
         try:
             # First pass: generate initial PDF and auxiliary files
@@ -13708,7 +13707,7 @@ def generate_latex_report(data_by_target, global_data, output_folder):
             else:
                 print(f"   🔄 {_('first_pass')} of {_('latex_compilation')}...")
             result1 = subprocess.run([latex_exe, '-interaction=nonstopmode', '-no-shell-escape', 'astronomical_analysis_report.tex'], 
-                                  capture_output=True, text=True, timeout=120)
+                                  capture_output=True, text=True, timeout=120, cwd=output_folder)
             
             # Second pass: resolve cross-references and generate bookmarks
             if SYSTEM_LANGUAGE == 'fr':
@@ -13716,7 +13715,7 @@ def generate_latex_report(data_by_target, global_data, output_folder):
             else:
                 print(f"   🔄 {_('second_pass')}...")
             result2 = subprocess.run([latex_exe, '-interaction=nonstopmode', '-no-shell-escape', 'astronomical_analysis_report.tex'], 
-                                  capture_output=True, text=True, timeout=120)
+                                  capture_output=True, text=True, timeout=120, cwd=output_folder)
             
             # Third pass: finalize bookmarks and ensure all references are correct
             if SYSTEM_LANGUAGE == 'fr':
@@ -13724,7 +13723,7 @@ def generate_latex_report(data_by_target, global_data, output_folder):
             else:
                 print(f"   🔄 {_('third_pass')}...")
             result3 = subprocess.run([latex_exe, '-interaction=nonstopmode', '-no-shell-escape', 'astronomical_analysis_report.tex'], 
-                                  capture_output=True, text=True, timeout=120)
+                                  capture_output=True, text=True, timeout=120, cwd=output_folder)
             
             # Check if PDF was generated (even if there were warnings)
             pdf_path = os.path.join(output_folder, 'astronomical_analysis_report.pdf')
@@ -13814,15 +13813,13 @@ def generate_latex_report(data_by_target, global_data, output_folder):
                 # Clean up thumbnail files only if LaTeX compilation was successful and thumbnails were generated
                 if latex_compilation_successful and GENERATE_THUMBNAILS:
                     print("🧹 Starting final thumbnail cleanup...")
-                    # Since we're already in the output_folder directory, use current directory
-                    deleted_count = cleanup_thumbnails(".", keep_thumbnails=False)
+                    deleted_count = cleanup_thumbnails(output_folder, keep_thumbnails=False)
                     if deleted_count > 0:
                         print(f"🧹 Cleaned up {deleted_count} thumbnail files")
                     else:
                         print("ℹ️  No thumbnails found to clean up in final cleanup")
-            finally:
-                # Always return to original directory
-                os.chdir(original_dir)
+            except Exception as e:
+                print(f"⚠️  Cleanup after LaTeX compilation: {e}")
             
     except ImportError:
         print("⚠️  subprocess module not available for LaTeX compilation")
@@ -15628,8 +15625,6 @@ def extract_filter_from_filename(filename):
             
             # Luminance variants - comprehensive coverage
             r'\bLUM(INANCE)?\b': 'LUM',
-            r'\bLUMINANCE\b': 'LUM',  # LUMINANCE, luminance, Luminance
-            r'\bLUM\b': 'LUM',  # LUM, lum, Lum
             r'\bLIGHT\b': 'LUM',  # LIGHT, light, Light
             r'\bL\b': 'L',  # L, l (single letter)
             
@@ -15697,8 +15692,6 @@ def extract_filter_from_filename(filename):
             r'\bZ[_-]?SDSS|Z[_-]?SLOAN\b': 'Z_SDSS',
             
             # Filter aliases - improved patterns for better detection
-            r'\bLUMINANCE\b': 'L',
-            r'\bLUM\b': 'L',
             r'\bHALPHA\b': 'HA',
             r'\bH[-_\s]?ALPHA\b': 'HA',
             r'\bH\b': 'HA'  # Single H defaults to H-Alpha

@@ -536,7 +536,7 @@ astromanager/
 │   ├── signals.py               # Global signal bus (PyQt6)
 │
 ├── gui/
-│   ├── main_window.py           # Main window (18 tabs, menu, console)
+│   ├── main_window.py           # Main window (18 tabs in 4 groups, menu, console)
 │   ├── theme.py                 # Cosmic theme engine + filter normalization
 │   ├── dialogs/
 │   └── tabs/

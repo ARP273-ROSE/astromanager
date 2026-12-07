@@ -440,50 +440,40 @@ L'interface d'AstroManager s'articule autour d'une fen\^{e}tre principale divis\
 
 \begin{enumerate}
     \item \textbf{Barre de menus} --- Fichier, Outils, Affichage, Aide
-    \item \textbf{Zone d'onglets} --- 18 onglets sp\'{e}cialis\'{e}s (partie principale)
+    \item \textbf{Zone d'onglets} --- 18 onglets rang\'{e}s en quatre groupes (partie principale)
     \item \textbf{Console + Barre de progression} --- sortie des op\'{e}rations en cours
 \end{enumerate}
 
-\begin{center}
-\begin{tcolorbox}[
-    enhanced, width=14cm,
-    colback=bgdark!3, colframe=mainblue!40,
-    arc=5pt, boxrule=0.5pt,
-    halign=center
-]
-\textit{[Emplacement pour capture d'\'{e}cran de la fen\^{e}tre principale]}\\[0.3cm]
-\small\textcolor{gray}{Ins\'{e}rer ici une capture montrant les 18 onglets, la console et la barre de progression.}
-\end{tcolorbox}
-\end{center}
-
 \capture{fr-principal.png}
 
-\subsection{Les 18 onglets}
+\subsection{Les 18 onglets, en quatre groupes}
+
+La rang\'{e}e du haut choisit le groupe, celle du dessous l'onglet. La fen\^{e}tre s'ouvre sur l'onglet utilis\'{e} en dernier.
 
 \begin{center}
 \rowcolors{2}{tablealt}{white}
-\begin{tabularx}{\textwidth}{c l X}
+\begin{tabularx}{\textwidth}{l l X}
 \toprule
-\textbf{N\textsuperscript{o}} & \textbf{Onglet} & \textbf{Fonction} \\
+\textbf{Groupe} & \textbf{Onglet} & \textbf{Fonction} \\
 \midrule
-1 & Analyse & Scan de fichiers, r\'{e}solution SIMBAD, plate solving, rapports \\
-2 & Compression & Conversion multi-format, 9 profils, v\'{e}rification SHA-256 \\
-3 & Import ASIAIR & Importation et correction des fichiers ASIAIR \\
-4 & \'{E}diteur Headers & Modification en masse des headers FITS/XISF \\
-5 & Gestion Flats & Regroupement, couverture, master flats \\
-6 & Qualit\'{e} & D\'{e}tection d'\'{e}toiles, PSF, scoring 0--100 \\
-7 & Export WBPP & Pr\'{e}paration PixInsight WBPP \\
-8 & Suivi Cibles & Timeline, int\'{e}gration, m\'{e}t\'{e}o, visibilit\'{e} \\
-9 & Carte du Ciel & Projection Aitoff/Mollweide \\
-10 & Calendrier & Grille mensuelle, heatmap annuelle \\
-11 & PixInsight & Analyse logs WBPP/FBP \\
-12 & Monture & Logs MountMonitor, suivi, FFT \\
-13 & Historique & Dashboard, classements, export/import \\
-14 & Base de Donn\'{e}es & Cam\'{e}ras, t\'{e}lescopes, filtres, cibles \\
-15 & Espace Disque & Analyse stockage, doublons, organisation \\
-16 & Analytique & Import CSV N.I.N.A., corr\'{e}lations, efficacit\'{e} \textcolor{successgreen}{\textbf{NOUVEAU v1.3}} \\
-17 & Visionneuse & FITS/XISF, carte FWHM, inspecteur coins, STF \textcolor{successgreen}{\textbf{NOUVEAU v1.3}} \\
-18 & Coupe Transversale & Profils d'intensit\'{e}, att\'{e}nuation filtre, alignement \textcolor{successgreen}{\textbf{NOUVEAU v1.3}} \\
+Fichiers & Analyse & Scan de fichiers, r\'{e}solution SIMBAD, plate solving, rapports \\
+ & Compression & Conversion multi-format, 9 profils, v\'{e}rification SHA-256 \\
+ & Import ASIAIR & Importation et correction des fichiers ASIAIR \\
+ & \'{E}diteur Headers & Modification en masse des headers FITS/XISF \\
+ & Espace Disque & Analyse stockage, doublons, organisation \\
+Images & Qualit\'{e} & D\'{e}tection d'\'{e}toiles, PSF, scoring 0--100 \\
+ & Visionneuse & FITS/XISF, carte FWHM, inspecteur coins, STF \\
+ & Coupe Transversale & Profils d'intensit\'{e}, att\'{e}nuation filtre, alignement \\
+ & Gestion Flats & Regroupement, couverture, master flats \\
+ & Export WBPP & Pr\'{e}paration PixInsight WBPP \\
+Cibles & Suivi Cibles & Timeline, int\'{e}gration, m\'{e}t\'{e}o, visibilit\'{e} \\
+ & Carte du Ciel & Projection Aitoff/Mollweide \\
+ & Calendrier & Grille mensuelle, heatmap annuelle \\
+Suivi & Historique & Dashboard, classements, export/import \\
+ & Analytique & Import CSV N.I.N.A., corr\'{e}lations, efficacit\'{e} \\
+ & PixInsight & Analyse logs WBPP/FBP \\
+ & Monture & Logs MountMonitor, suivi, FFT \\
+ & Base de Donn\'{e}es & Cam\'{e}ras, t\'{e}lescopes, filtres, cibles \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -578,12 +568,16 @@ Les dossiers suivants sont automatiquement exclus du scan~: \texttt{extracted\_*
     \item \textbf{Plate solving par lot} --- r\'{e}sout automatiquement tous les LIGHT bruts non-r\'{e}solus (FITS/XISF/FITS.FZ), \'{e}crit les WCS dans les headers
 \end{itemize}
 
+\subsection{Grandes biblioth\`{e}ques}
+
+L'en-t\^{e}te de chaque fichier est lu une seule fois, puis gard\'{e} dans un cache (\texttt{header\_cache.sqlite}, dans le dossier de donn\'{e}es du programme). Une nouvelle analyse du m\^{e}me dossier ne relit que les fichiers ajout\'{e}s ou modifi\'{e}s~: sur 50\,000 fichiers, elle passe de plusieurs minutes \`{a} quelques secondes. Le cache se vide par \textit{Outils} $\rightarrow$ \textit{Vider le cache d'en-t\^{e}tes}~; le supprimer ne fait rien perdre, la prochaine analyse relit simplement tout.
+
 \subsection{R\'{e}sultats et rapports}
 
 Apr\`{e}s l'analyse, AstroManager g\'{e}n\`{e}re~:
 
 \begin{itemize}
-    \item Un \textbf{r\'{e}sum\'{e}} dans la console (nombre de fichiers, types, cibles d\'{e}tect\'{e}es)
+    \item Un \textbf{r\'{e}sum\'{e}} dans le cadre \textit{R\'{e}sultats} de l'onglet (nombre de fichiers, types, cibles d\'{e}tect\'{e}es)~; le d\'{e}tail d\'{e}file dans la console en bas de la fen\^{e}tre
     \item Un \textbf{tableau d\'{e}taill\'{e}} avec les informations de chaque fichier
     \item Un \textbf{rapport CSV} exportable contenant toutes les m\'{e}tadonn\'{e}es
     \item Les donn\'{e}es sont automatiquement enregistr\'{e}es dans la base de donn\'{e}es locale

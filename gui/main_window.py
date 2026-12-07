@@ -353,6 +353,13 @@ class AstroManagerWindow(QMainWindow):
         clear_cache_action.triggered.connect(self._clear_cache)
         tools_menu.addAction(clear_cache_action)
 
+        clear_headers_action = QAction(self._tr("Clear Header Cache", "Vider le cache d'en-têtes"), self)
+        clear_headers_action.setToolTip(self._tr(
+            "Forget the headers kept from previous analyses: the next analysis reads every file again",
+            "Oublie les en-têtes gardés des analyses précédentes : la prochaine analyse relit tous les fichiers"))
+        clear_headers_action.triggered.connect(self._clear_header_cache)
+        tools_menu.addAction(clear_headers_action)
+
         tools_menu.addSeparator()
 
         export_history_action = QAction(self._tr("📤 Export History...", "📤 Exporter Historique..."), self)
@@ -518,6 +525,7 @@ class AstroManagerWindow(QMainWindow):
         QMessageBox.warning(self, title, message)
 
     def _on_busy_changed(self, busy):
+        self._busy = bool(busy)
         # Only disable the tab bar (prevent switching), not the tab content
         # so that Stop buttons inside tabs remain clickable
         self.tab_widget.tabBar().setEnabled(not busy)
@@ -592,6 +600,24 @@ class AstroManagerWindow(QMainWindow):
             QMessageBox.information(self,
                 self._tr("Cache", "Cache"),
                 self._tr("Old cache entries cleared.", "Anciennes entrées du cache supprimées."))
+        except Exception as e:
+            QMessageBox.warning(self, self._tr("Error", "Erreur"), str(e))
+
+    def _clear_header_cache(self):
+        if getattr(self, '_busy', False):
+            QMessageBox.information(self, self._tr("Cache", "Cache"), self._tr(
+                "An operation is running: try again when it is finished.",
+                "Une opération est en cours : réessayez quand elle sera terminée."))
+            return
+        try:
+            from modules.header_store import get_store
+            store = get_store()
+            count = len(store) if store is not None else 0
+            if store is not None:
+                store.clear()
+            QMessageBox.information(self, self._tr("Cache", "Cache"), self._tr(
+                f"{count} cached header(s) removed. The next analysis will read every file again.",
+                f"{count} en-tête(s) retiré(s) du cache. La prochaine analyse relira tous les fichiers."))
         except Exception as e:
             QMessageBox.warning(self, self._tr("Error", "Erreur"), str(e))
 

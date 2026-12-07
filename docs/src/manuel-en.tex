@@ -434,34 +434,34 @@ python astromanager.py --help     # command-line analysis
 \section{User Interface Overview}
 \label{sec:ui}
 
-\subsection{18-Tab Layout}
+\subsection{18 Tabs in Four Groups}
 
-AstroManager organizes its features into 18 tabs, listed in order from left to right:
+The top row selects the group, the row below selects the tab. The window opens on the tab used last.
 
 \begin{center}
 \rowcolors{2}{rowlight}{white}
-\begin{tabular}{clp{8cm}}
+\begin{tabular}{llp{8cm}}
 \toprule
-\textbf{\#} & \textbf{Tab} & \textbf{Purpose} \\
+\textbf{Group} & \textbf{Tab} & \textbf{Purpose} \\
 \midrule
-1 & Analysis & Universal file analysis with SIMBAD, plate solving, weather \\
-2 & Compression & Multi-codec compression and format conversion \\
-3 & ASIAIR Import & Import workflow for ASIAIR capture sequences \\
-4 & Header Editor & Mass FITS/XISF header editing \\
-5 & Flat Manager & Flat frame grouping and coverage \\
-\rowmark 6 & Quality Analysis & Per-frame star detection and quality scoring \\
-\rowmark 7 & WBPP Export & PixInsight-ready file export with calibration matching \\
-8 & Target Tracking & Observation timeline and integration statistics \\
-\rowmark 9 & Sky Chart & Interactive celestial map of observed targets \\
-\rowmark 10 & Calendar & Monthly grid and yearly heatmap \\
-11 & PixInsight & WBPP/FBP log analysis \\
-12 & Mount Tracking & MountMonitor log analysis \\
-13 & History \& Stats & Dashboard, rankings, temporal analysis \\
-14 & Database Browser & Built-in cameras, telescopes, filters, targets \\
-15 & Disk Space & Storage analysis and duplicate detection \\
-\rowmark 16 & Analytics & N.I.N.A. CSV analytics, correlations, efficiency (NEW) \\
-\rowmark 17 & Image Viewer & FITS/XISF viewer with FWHM heatmap, STF autostretch (NEW) \\
-\rowmark 18 & Cross-Section & Dual image comparison with filter attenuation (NEW) \\
+Files & Analysis & Universal file analysis with SIMBAD, plate solving, weather \\
+ & Compression & Multi-codec compression and format conversion \\
+ & ASIAIR Import & Import workflow for ASIAIR capture sequences \\
+ & Header Editor & Mass FITS/XISF header editing \\
+ & Disk Space & Storage analysis and duplicate detection \\
+Images & Quality Analysis & Per-frame star detection and quality scoring \\
+ & Image Viewer & FITS/XISF viewer with FWHM heatmap, STF autostretch \\
+ & Cross-Section & Dual image comparison with filter attenuation \\
+ & Flat Manager & Flat frame grouping and coverage \\
+ & WBPP Export & PixInsight-ready file export with calibration matching \\
+Targets & Target Tracking & Observation timeline and integration statistics \\
+ & Sky Chart & Interactive celestial map of observed targets \\
+ & Calendar & Monthly grid and yearly heatmap \\
+Tracking & History \& Stats & Dashboard, rankings, temporal analysis \\
+ & Analytics & N.I.N.A. CSV analytics, correlations, efficiency \\
+ & PixInsight & WBPP/FBP log analysis \\
+ & Mount Tracking & MountMonitor log analysis \\
+ & Database Browser & Built-in cameras, telescopes, filters, targets \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -562,6 +562,10 @@ Workers & Number of parallel threads for I/O (0 = auto-detect based on CPU cores
 \bottomrule
 \end{tabular}
 \end{center}
+
+\subsection{Large Libraries}
+
+The header of each file is read once, then kept in a cache (\texttt{header\_cache.sqlite}, in the data folder of the program). A new analysis of the same folder only reads the files that were added or changed: on 50,000 files it goes from minutes to seconds. The running output scrolls in the console at the bottom of the window, and the summary appears in the \textit{Results} frame of the tab. Empty the cache with \textit{Tools} $\rightarrow$ \textit{Clear Header Cache}; nothing is lost, the next analysis simply reads everything again.
 
 \subsection{SIMBAD Integration}
 
