@@ -162,6 +162,9 @@ class AstroManagerWindow(QMainWindow):
         console_font.setStyleHint(QFont.StyleHint.Monospace)
         self.console.setFont(console_font)
         self.console.setMaximumHeight(200)
+        # Bounded: a 50 000-file analysis prints several lines per file.
+        self.console.document().setMaximumBlockCount(
+            max(2000, int(self.config.get('ui.console_max_lines', 1000) or 0)))
         console_layout.addWidget(self.console)
 
         self.splitter.addWidget(console_widget)
@@ -464,6 +467,7 @@ class AstroManagerWindow(QMainWindow):
     def _connect_signals(self):
         """Connect to global signal bus"""
         signals.log_message.connect(self._on_log_message)
+        signals.console_text.connect(self._on_console_text)
         signals.status_message.connect(self._on_status_message)
         signals.error_occurred.connect(self._on_error)
         signals.warning_occurred.connect(self._on_warning)
@@ -492,6 +496,14 @@ class AstroManagerWindow(QMainWindow):
         self.progress_bar.setMaximum(total)
         self.progress_bar.setValue(current)
         self.phase_label.setText(phase)
+
+    def _on_console_text(self, text):
+        """Raw output of a running job (already batched by the sender)."""
+        if text == '\f':
+            self.console.clear()
+            return
+        self.console.append(html.escape(text).replace('\n', '<br>'))
+        self.console.moveCursor(QTextCursor.MoveOperation.End)
 
     def _on_log_message(self, level, message):
         self._log(message, level)

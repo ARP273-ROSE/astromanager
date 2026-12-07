@@ -156,6 +156,7 @@ class GlobalSignalBus(QObject):
     # General Application Signals
     # =========================================================================
     log_message = pyqtSignal(str, str)  # level, message (level: INFO, WARNING, ERROR)
+    console_text = pyqtSignal(str)  # raw text for the main console ('\f' alone clears it)
     status_message = pyqtSignal(str, int)  # message, timeout_ms
     error_occurred = pyqtSignal(str, str)  # title, message
     warning_occurred = pyqtSignal(str, str)  # title, message

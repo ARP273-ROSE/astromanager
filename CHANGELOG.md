@@ -5,10 +5,18 @@
 ### Interface
 - **Tabs in four groups** (Files, Images, Targets, Tracking) instead of a single row of 18 that did not
   fit on screen. The window opens on the tab used last.
+- **One console**: the Analysis tab no longer has its own, its output goes to the console of the
+  window (bounded, so a long analysis does not fill the memory). The summary keeps its place in the tab.
 - **Faster start-up**: only the visible tab is built before the window appears, the others right after.
   A tab that fails to load shows its error instead of preventing the application from starting.
 
 ### Performance
+- **Analysis of a large library about 5 times faster** (50,000 files: 90 s down to 18 s, same results),
+  and **about 10 times on the following runs** (8 s). Each file is now read once instead of three times,
+  and its header is kept in a cache (`header_cache.sqlite` in the user data folder, safe to delete):
+  a new analysis only reads the files that changed. On hard disks, where each read is a head movement,
+  the gain is larger still. Signatures are computed by worker processes, a duplicate check that grew
+  with the square of the number of files is gone, and the progress bar no longer costs one signal per file.
 - **Frame quality analysis about 3 to 4 times faster, with a quarter of the memory** (62 Mpx frame:
   3.2 GB down to 0.8 GB per worker, same stars and same FWHM/HFR): vectorised background, background
   maps interpolated on demand, local maxima searched among the significant pixels only, analytic
@@ -23,6 +31,11 @@
   (unique index), so duplicates were never merged.
 - **XISF writer**: the mandatory `comment` attribute is always written; keywords without it are read by
   the plate-solving code (they used to be ignored, and WCS keywords could be duplicated).
+- **Sensor table**: the analysis used an old copy of 170 sensors (8 of them listed twice with
+  different values) instead of the 1,600 of the database. ZWO cameras were listed with a gain of 0.1,
+  which is not a setting that exists: they are now at gain 100 (the usual high conversion gain setting),
+  and the ADU → electron conversion uses `EGAIN` from the header, or the real e-/ADU computed from the
+  full well and the gain setting, instead of multiplying by the gain setting. ASI2600MC: 6248 × 4176.
 - LaTeX report: a backslash in a header value no longer prints stray braces.
 - Background estimation ignores NaN pixels instead of propagating them.
 

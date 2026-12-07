@@ -41,11 +41,11 @@ SENSORS_DATABASE = {
     'ASI224MC-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
     'ASI385MC': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
     'ASI385MC-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
-    'ASI6200MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 9576, 'height_px': 6388},
-    'ASI2600MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
-    'ASI2400MM': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
-    'ASI2400MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
-    'ASI533MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 3008, 'height_px': 3008},
+    'ASI6200MC': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 9576, 'height_px': 6388},
+    'ASI2600MC': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
+    'ASI2400MM': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
+    'ASI2400MC': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
+    'ASI533MC': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 3008, 'height_px': 3008},
     'ASI462MM': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
     'ASI462MC': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
     'ASI482MM': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
@@ -65,8 +65,8 @@ SENSORS_DATABASE = {
     'ASI094MC': {'gain': 0.8, 'read_noise': 1.2, 'full_well': 60000, 'pixel_size': 4.88, 'quantum_efficiency': 0.78, 'width_px': 7376, 'height_px': 4928},
     'ASI094MC-Pro': {'gain': 0.8, 'read_noise': 1.2, 'full_well': 60000, 'pixel_size': 4.88, 'quantum_efficiency': 0.78, 'width_px': 7376, 'height_px': 4928},
     'ASI128MC': {'gain': 0.8, 'read_noise': 1.3, 'full_well': 55000, 'pixel_size': 5.97, 'quantum_efficiency': 0.76, 'width_px': 6032, 'height_px': 4032},
-    'ASI2400MC-Pro': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 5.94, 'quantum_efficiency': 0.91, 'width_px': 6072, 'height_px': 4042},
-    'ASI2600MC-DUO': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
+    'ASI2400MC-Pro': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 5.94, 'quantum_efficiency': 0.91, 'width_px': 6072, 'height_px': 4042},
+    'ASI2600MC-DUO': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
     'ASI715MC': {'gain': 0.5, 'read_noise': 0.7, 'full_well': 14000, 'pixel_size': 1.45, 'quantum_efficiency': 0.82, 'width_px': 3840, 'height_px': 2160},
     'ASI676MC': {'gain': 0.5, 'read_noise': 0.7, 'full_well': 16000, 'pixel_size': 2.0, 'quantum_efficiency': 0.85, 'width_px': 3840, 'height_px': 2160},
     'ASI678MM': {'gain': 0.5, 'read_noise': 0.7, 'full_well': 16000, 'pixel_size': 2.0, 'quantum_efficiency': 0.85, 'width_px': 3840, 'height_px': 2160},
@@ -104,15 +104,15 @@ SENSORS_DATABASE = {
     'ASI676MC-Pro': {'gain': 0.5, 'read_noise': 0.7, 'full_well': 16000, 'pixel_size': 2.0, 'quantum_efficiency': 0.85, 'width_px': 3840, 'height_px': 2160},
     'ASI715MC-Pro': {'gain': 0.5, 'read_noise': 0.7, 'full_well': 14000, 'pixel_size': 1.45, 'quantum_efficiency': 0.82, 'width_px': 3840, 'height_px': 2160},
     'ASI2100MC-Pro': {'gain': 0.8, 'read_noise': 1.0, 'full_well': 51000, 'pixel_size': 3.76, 'quantum_efficiency': 0.8, 'width_px': 6248, 'height_px': 4176},
-    'ASI2600MC-Pro': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
-    'ASI6200MC-DUO': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 9576, 'height_px': 6388},
-    'ASI2600MM-DUO': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
+    'ASI2600MC-Pro': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
+    'ASI6200MC-DUO': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 9576, 'height_px': 6388},
+    'ASI2600MM-DUO': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
     'ASI220MC': {'gain': 1.0, 'read_noise': 1.5, 'full_well': 35000, 'pixel_size': 3.76, 'quantum_efficiency': 0.78, 'width_px': 4144, 'height_px': 2822},
     'ASI224MM': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.65, 'width_px': 1280, 'height_px': 960},
     'ASI385MM-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
     'ASI174MC-Cool': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 5.86, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1200},
     'ASI533MC-Cool': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 3008, 'height_px': 3008},
-    'ASI2600MC-Cool': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
+    'ASI2600MC-Cool': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6248, 'height_px': 4176},
     'ASI120MM-USB2': {'gain': 3.0, 'read_noise': 4.0, 'full_well': 10000, 'pixel_size': 3.75, 'quantum_efficiency': 0.5, 'width_px': 1280, 'height_px': 960},
     'ASI120MC-USB2': {'gain': 3.0, 'read_noise': 4.0, 'full_well': 10000, 'pixel_size': 3.75, 'quantum_efficiency': 0.48, 'width_px': 1280, 'height_px': 960},
     'ASI034MC': {'gain': 3.0, 'read_noise': 4.5, 'full_well': 10000, 'pixel_size': 5.6, 'quantum_efficiency': 0.5, 'width_px': 728, 'height_px': 512},
@@ -122,7 +122,7 @@ SENSORS_DATABASE = {
     'ASI585MC-Mini': {'gain': 0.5, 'read_noise': 1.2, 'full_well': 30000, 'pixel_size': 2.9, 'quantum_efficiency': 0.9, 'width_px': 3840, 'height_px': 2160},
     'ASI220MM-Pro': {'gain': 1.0, 'read_noise': 1.5, 'full_well': 35000, 'pixel_size': 3.76, 'quantum_efficiency': 0.82, 'width_px': 4144, 'height_px': 2822},
     'ASI220MC-Pro': {'gain': 1.0, 'read_noise': 1.5, 'full_well': 35000, 'pixel_size': 3.76, 'quantum_efficiency': 0.78, 'width_px': 4144, 'height_px': 2822},
-    'ASI2400MM-Pro': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 5.94, 'quantum_efficiency': 0.91, 'width_px': 6072, 'height_px': 4042},
+    'ASI2400MM-Pro': {'gain': 100, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 5.94, 'quantum_efficiency': 0.91, 'width_px': 6072, 'height_px': 4042},
     'ASI071MM': {'gain': 1.0, 'read_noise': 1.5, 'full_well': 45000, 'pixel_size': 4.78, 'quantum_efficiency': 0.78, 'width_px': 4944, 'height_px': 3284},
     'ASI071MM-Pro': {'gain': 1.0, 'read_noise': 1.5, 'full_well': 45000, 'pixel_size': 4.78, 'quantum_efficiency': 0.78, 'width_px': 4944, 'height_px': 3284},
     'ASI094MM': {'gain': 0.8, 'read_noise': 1.2, 'full_well': 60000, 'pixel_size': 4.88, 'quantum_efficiency': 0.8, 'width_px': 7376, 'height_px': 4928},
@@ -3253,6 +3253,10 @@ INSTRUMENT_HEADER_MAPPING = {
 # resolved there from the whole header.
 from .observatories import OBSERVATORY_CAMERAS, OBSERVATORY_INSTRUMENT_HEADER_MAPPING  # noqa: E402
 SENSORS_DATABASE.update(OBSERVATORY_CAMERAS)
+
+# Header names of the ASIAIR (seen in real files)
+INSTRUMENT_HEADER_MAPPING.setdefault('ZWO ASI2600MC AIR', 'ASI2600MC')
+INSTRUMENT_HEADER_MAPPING.setdefault('ASI2600MC AIR', 'ASI2600MC')
 INSTRUMENT_HEADER_MAPPING.update(OBSERVATORY_INSTRUMENT_HEADER_MAPPING)
 
 
@@ -3290,6 +3294,48 @@ def normalize_camera_name(raw_name: str) -> str:
             return db_key
 
     return name
+
+
+def electrons_per_adu(header, specs: Optional[Dict[str, Any]] = None) -> float:
+    """Conversion factor (e-/ADU, 16-bit scale) of a frame.
+
+    The ``gain`` of the table is not a conversion factor for CMOS cameras: it
+    is the usual gain *setting* (100 for most ZWO cameras). In order:
+
+    1. ``EGAIN`` of the header (N.I.N.A., ASIAIR, SGP write the real e-/ADU);
+    2. a table ``gain`` of 20 or less is already in e-/ADU (CCD cameras);
+    3. otherwise the full well mapped on the 16-bit range gives the factor at
+       gain 0, and for ZWO / Player One cameras, whose setting is in units of
+       0.1 dB, the ``GAIN`` of the header (or the usual setting) scales it:
+       ASI2600MM, 50 ke- : 0.76 e-/ADU at gain 0, 0.24 at gain 100
+       (measured: 0.25).
+    """
+    specs = specs or {}
+
+    def _number(value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if value == value else None        # NaN
+
+    egain = _number(header.get('EGAIN')) if header is not None else None
+    if egain is not None and 0 < egain < 100:
+        return egain
+    table_gain = _number(specs.get('gain'))
+    if table_gain is None or table_gain <= 0:
+        return 1.0
+    if table_gain <= 20:
+        return table_gain
+    full_well = _number(specs.get('full_well')) or 50000.0
+    factor = full_well / 65535.0
+    name = str(header.get('INSTRUME', '') if header is not None else '').upper()
+    if any(tag in name for tag in ('ASI', 'ZWO', 'PLAYER ONE', 'POA')):
+        setting = _number(header.get('GAIN')) if header is not None else None
+        if setting is None or not 0 <= setting <= 1000:
+            setting = table_gain
+        factor /= 10 ** (setting / 200.0)
+    return max(factor, 0.01)
 
 
 def lookup_camera(raw_name: str) -> Optional[Dict[str, Any]]:

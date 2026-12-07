@@ -285,27 +285,20 @@ class AnalysisTab(QWidget):
 
         layout.addLayout(btn_layout)
 
-        # ── Console / Results ──
-        self.console_tabs = QTabWidget()
-        # Console
-        self.console = QTextEdit()
-        self.console.setReadOnly(True)
-        self.console.setFont(get_mono_font(9))
-        self.console.setToolTip(self._tr(
-            "Real-time analysis output and progress messages",
-            "Sortie d'analyse en temps réel et messages de progression"
-        ))
-        self.console_tabs.addTab(self.console, self._tr("📋 Console", "📋 Console"))
-
-        # Results
+        # ── Results (the running output goes to the console of the window) ──
+        results_group = QGroupBox(self._tr("📊 Results", "📊 Résultats"))
+        results_layout = QVBoxLayout(results_group)
         self.results_display = QTextEdit()
         self.results_display.setReadOnly(True)
         self.results_display.setToolTip(self._tr(
             "Analysis results summary",
             "Résumé des résultats d'analyse"
         ))
-        self.console_tabs.addTab(self.results_display, self._tr("📊 Results", "📊 Résultats"))
-        layout.addWidget(self.console_tabs)
+        self.results_display.setPlaceholderText(self._tr(
+            "The summary appears here at the end of the analysis.",
+            "Le résumé s'affiche ici à la fin de l'analyse."))
+        results_layout.addWidget(self.results_display)
+        layout.addWidget(results_group)
 
     def _connect_signals(self):
         signals.language_changed.connect(self._on_language_changed)
@@ -505,7 +498,7 @@ class AnalysisTab(QWidget):
     def _start_analysis(self):
         folder = self.folder_input.text().strip()
         if not folder or not os.path.isdir(folder):
-            self.console.append(self._tr("❌ Please select a valid folder", "❌ Veuillez sélectionner un dossier valide"))
+            signals.console_text.emit(self._tr("❌ Please select a valid folder", "❌ Veuillez sélectionner un dossier valide"))
             return
 
         # Save options before starting
@@ -542,7 +535,7 @@ class AnalysisTab(QWidget):
             except Exception:
                 pass
 
-        self.console.clear()
+        signals.console_text.emit('\f')
         self.results_display.clear()
         self.start_btn.setVisible(False)
         self.stop_btn.setVisible(True)
@@ -569,7 +562,7 @@ class AnalysisTab(QWidget):
     def _stop_analysis(self):
         if self.worker:
             self.worker.stop()
-            self.console.append(self._tr("\n⏹ Stopping analysis...", "\n⏹ Arrêt de l'analyse..."))
+            signals.console_text.emit(self._tr("\n⏹ Stopping analysis...", "\n⏹ Arrêt de l'analyse..."))
 
     def is_running(self):
         """Check if analysis is currently running"""
@@ -595,8 +588,7 @@ class AnalysisTab(QWidget):
         # Batch all pending lines into a single append
         batch = '\n'.join(self._console_buffer)
         self._console_buffer.clear()
-        self.console.append(batch)
-        self.console.moveCursor(QTextCursor.MoveOperation.End)
+        signals.console_text.emit(batch)
 
     def _on_progress(self, current, total, phase):
         signals.analysis_progress.emit(current, total, phase)
@@ -625,7 +617,6 @@ class AnalysisTab(QWidget):
             self.open_html_btn.setVisible(bool(self._html_report_path))
             self.open_pdf_btn.setVisible(bool(self._pdf_report_path))
 
-            self.console_tabs.setCurrentIndex(1)
 
             # Build enriched results HTML
             self.results_display.setHtml(self._build_results_html(result))
@@ -643,7 +634,7 @@ class AnalysisTab(QWidget):
             if mismatches:
                 self._show_extension_fix_dialog(mismatches)
         else:
-            self.console.append(f"\n{'='*40}\n{message}")
+            signals.console_text.emit(f"\n{'='*40}\n{message}")
             self.worker = None
 
     def _show_extension_fix_dialog(self, mismatches):
@@ -719,7 +710,7 @@ class AnalysisTab(QWidget):
             )
             if errors:
                 msg += "\n" + "\n".join(errors)
-            self.console.append(msg)
+            signals.console_text.emit(msg)
             dlg.accept()
 
         rename_btn.clicked.connect(_do_rename)

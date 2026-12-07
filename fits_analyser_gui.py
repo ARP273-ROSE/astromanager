@@ -2762,6 +2762,7 @@ def clear_header_cache():
     """Efface le cache des headers"""
     global HEADER_INFO_CACHE
     HEADER_INFO_CACHE = {}
+    _SEEN_FILE_NAMES.clear()
 
 def get_cached_header_info(file_path):
     """Récupère les infos de header du cache si disponibles"""
@@ -2773,10 +2774,101 @@ def cache_header_info(file_path, info):
     global HEADER_INFO_CACHE
     HEADER_INFO_CACHE[str(file_path)] = info
 
+# ── Persistent header store: one read per file, shared by every phase ──
+# When set to a list, new rows are collected there (workers, batches) instead
+# of being written one by one.
+_HEADER_ROWS_SINK = None
+
+
+def _header_store():
+    try:
+        from modules.header_store import get_store
+        return get_store()
+    except Exception:
+        return None
+
+
+def _stored_header(file_path):
+    """Header kept from a previous read of this unchanged file, else None."""
+    store = _header_store()
+    if store is None or not ASTROPY_AVAILABLE:
+        return None
+    hit = store.get(file_path)
+    if not hit:
+        return None
+    try:
+        return fits.Header.fromstring(hit[0])
+    except Exception:
+        return None
+
+
+def _stored_format(file_path):
+    """True format ('xisf' / 'fits') recorded with the stored header, else None."""
+    store = _header_store()
+    if store is None:
+        return None
+    hit = store.get(file_path)
+    return (hit[1] or None) if hit else None
+
+
+def _remember_header(file_path, header):
+    """Keep a freshly read header for the next phases and the next analyses."""
+    store = _header_store()
+    if store is None or not ASTROPY_AVAILABLE or not isinstance(header, fits.Header):
+        return
+    try:
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            text = header.tostring()
+        row = store.make_row(file_path, text, detect_true_format(file_path) or '')
+    except Exception:
+        return
+    if row is None:
+        return
+    sink = _HEADER_ROWS_SINK
+    if sink is not None:
+        sink.append(row)
+    else:
+        store.put_many([row])
+
+
+_ISOT_RE = re.compile(r'^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,3}))?$')
+
+
+def _fast_isot(val):
+    """Canonical millisecond ISO time for the usual DATE-OBS spelling, else None.
+
+    Same result as astropy's Time(val, format='fits').isot, without its cost;
+    anything unusual returns None and goes through astropy.
+    """
+    m = _ISOT_RE.match(val)
+    if not m:
+        return None
+    y, mo, d, h, mi, sec, frac = m.groups()
+    try:
+        datetime(int(y), int(mo), int(d), int(h), int(mi), int(sec))
+    except ValueError:
+        return None
+    return f"{y}-{mo}-{d}T{h}:{mi}:{sec}.{(frac or '').ljust(3, '0')}"
+
+
+_PROGRESS_LAST = {}
+
+
 def report_progress(current, total, phase=""):
-    """Rapporte la progression à l'interface graphique si disponible"""
+    """Rapporte la progression à l'interface graphique si disponible.
+
+    Au plus ~20 mises à jour par seconde et par phase : sur des dizaines de
+    milliers de fichiers, un signal par fichier coûte plus que le travail.
+    """
     global GUI_PROGRESS_CALLBACK
     if GUI_PROGRESS_CALLBACK is not None:
+        if current < total:
+            now = time.monotonic()
+            if now - _PROGRESS_LAST.get(phase, 0.0) < 0.05:
+                return
+            _PROGRESS_LAST[phase] = now
         try:
             GUI_PROGRESS_CALLBACK(current, total, phase)
         except Exception:
@@ -2993,6 +3085,101 @@ def open_xisf_file(file_path, header_only=False):
     except Exception as e:
         raise Exception(f"Error reading XISF file: {str(e)}")
 
+def _read_file_header(file_path):
+    """Read the header of a FITS/XISF file from disk (None when unreadable)."""
+    file_path_str = str(file_path).lower()
+    header = None
+
+    # Read header based on file type
+    # NOTE: No magic-byte detection here — Phase 2 relies on its own
+    # fallback chains (XISF→manual→FITS, or FITS→getheader) which
+    # already handle misnamed files.  detect_true_format() is called
+    # only once per file, in _process_file_phase3, to record mismatches.
+    if file_path_str.endswith('.xisf'):
+        # Primary method: dedicated XISF → FITS-like converter (uses xisf library when available)
+        if XISF_AVAILABLE:
+            try:
+                hdul = open_xisf_file(file_path, header_only=True)
+                if hdul and len(hdul) > 0:
+                    header = hdul[0].header
+            except Exception:
+                # Fall through to other strategies below
+                header = None
+
+        # Robust fallback: manual XISF parser (works even without xisf library)
+        if header is None:
+            try:
+                # _read_xisf_manual returns (data, header_dict)
+                _, header_dict = _read_xisf_manual(str(file_path))
+                if header_dict:
+                    # For the rest of this function we only need a dict-like object
+                    header = header_dict
+            except Exception:
+                header = None
+
+        # Last resort: try reading as FITS (for rare "FITS in .xisf" files)
+        if header is None and ASTROPY_AVAILABLE:
+            try:
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    try:
+                        with fits.open(str(file_path), memmap=True, ignore_missing_simple=True, output_verify='ignore') as hdul:
+                            header = get_best_header(hdul)
+                    except TypeError:
+                        with fits.open(str(file_path), memmap=True, ignore_missing_simple=True) as hdul:
+                            header = get_best_header(hdul)
+            except Exception:
+                try:
+                    header = fits.getheader(str(file_path))
+                except Exception:
+                    header = None
+    elif file_path_str.endswith(('.xifs', '.xif')):
+        # .xifs and .xif are FITS files with non-standard extensions
+        if ASTROPY_AVAILABLE:
+            try:
+                with fits.open(str(file_path), memmap=True) as hdul:
+                    header = get_best_header(hdul)
+            except Exception:
+                try:
+                    header = fits.getheader(str(file_path))
+                except Exception:
+                    pass
+    else:
+        # FITS files (.fits, .fit, .fits.fz)
+        if ASTROPY_AVAILABLE:
+            try:
+                # For .fits.fz, check both primary and extension 1
+                with fits.open(str(file_path), memmap=True) as hdul:
+                    header = get_best_header(hdul)
+            except Exception:
+                try:
+                    header = fits.getheader(str(file_path))
+                    # For .fits.fz, try extension 1 if primary is minimal
+                    if file_path_str.endswith('.fits.fz') and len(header) < 20:
+                        try:
+                            header = fits.getheader(str(file_path), ext=1)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+    return header
+
+
+def _signature_task(path_str):
+    """Signature of one file, in a worker process: (signature, info, new store rows)."""
+    global _HEADER_ROWS_SINK
+    rows = []
+    _HEADER_ROWS_SINK = rows
+    try:
+        signature, info = get_file_signature(Path(path_str))
+    except Exception:
+        signature, info = None, None
+    finally:
+        _HEADER_ROWS_SINK = None
+    return signature, info, rows
+
+
 def get_file_signature(file_path):
     """
     Extract a unique signature from a FITS/XISF file based on header metadata.
@@ -3068,82 +3255,11 @@ def get_file_signature(file_path):
             signature = tuple(sig_fields)
             return signature, cached_info
         
-        file_path_str = str(file_path).lower()
-        header = None
-
-        # Read header based on file type
-        # NOTE: No magic-byte detection here — Phase 2 relies on its own
-        # fallback chains (XISF→manual→FITS, or FITS→getheader) which
-        # already handle misnamed files.  detect_true_format() is called
-        # only once per file, in _process_file_phase3, to record mismatches.
-        if file_path_str.endswith('.xisf'):
-            # Primary method: dedicated XISF → FITS-like converter (uses xisf library when available)
-            if XISF_AVAILABLE:
-                try:
-                    hdul = open_xisf_file(file_path, header_only=True)
-                    if hdul and len(hdul) > 0:
-                        header = hdul[0].header
-                except Exception:
-                    # Fall through to other strategies below
-                    header = None
-
-            # Robust fallback: manual XISF parser (works even without xisf library)
-            if header is None:
-                try:
-                    # _read_xisf_manual returns (data, header_dict)
-                    _, header_dict = _read_xisf_manual(str(file_path))
-                    if header_dict:
-                        # For the rest of this function we only need a dict-like object
-                        header = header_dict
-                except Exception:
-                    header = None
-
-            # Last resort: try reading as FITS (for rare "FITS in .xisf" files)
-            if header is None and ASTROPY_AVAILABLE:
-                try:
-                    import warnings
-                    with warnings.catch_warnings():
-                        warnings.simplefilter('ignore')
-                        try:
-                            with fits.open(str(file_path), memmap=True, ignore_missing_simple=True, output_verify='ignore') as hdul:
-                                header = get_best_header(hdul)
-                        except TypeError:
-                            with fits.open(str(file_path), memmap=True, ignore_missing_simple=True) as hdul:
-                                header = get_best_header(hdul)
-                except Exception:
-                    try:
-                        header = fits.getheader(str(file_path))
-                    except Exception:
-                        header = None
-        elif file_path_str.endswith(('.xifs', '.xif')):
-            # .xifs and .xif are FITS files with non-standard extensions
-            if ASTROPY_AVAILABLE:
-                try:
-                    with fits.open(str(file_path), memmap=True) as hdul:
-                        header = get_best_header(hdul)
-                except Exception:
-                    try:
-                        header = fits.getheader(str(file_path))
-                    except Exception:
-                        pass
-        else:
-            # FITS files (.fits, .fit, .fits.fz)
-            if ASTROPY_AVAILABLE:
-                try:
-                    # For .fits.fz, check both primary and extension 1
-                    with fits.open(str(file_path), memmap=True) as hdul:
-                        header = get_best_header(hdul)
-                except Exception:
-                    try:
-                        header = fits.getheader(str(file_path))
-                        # For .fits.fz, try extension 1 if primary is minimal
-                        if file_path_str.endswith('.fits.fz') and len(header) < 20:
-                            try:
-                                header = fits.getheader(str(file_path), ext=1)
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
+        header = _stored_header(file_path)
+        if header is None:
+            header = _read_file_header(file_path)
+            if header is not None:
+                _remember_header(file_path, header)
         
         if header is None:
             return None, None
@@ -3160,6 +3276,10 @@ def get_file_signature(file_path):
             """Return a canonical ISO time string when possible, else a stripped string."""
             if not val:
                 return ''
+            if kind == 'fits' and isinstance(val, str):
+                fast = _fast_isot(val)
+                if fast:
+                    return fast
             # Try to use astropy for robust parsing when available
             if ASTROPY_AVAILABLE:
                 try:
@@ -3585,11 +3705,23 @@ def remove_compressed_duplicates(file_list, check_abort=None):
     # Track files that were swapped from preferred to alternative format
     swapped_count = 0
 
-    # Parallel signature reading for large file counts
+    # Parallel signature reading for large file counts.
+    # Headers come from the persistent store when the file is unchanged; the
+    # others are read once and kept for the next phases and the next analyses.
+    global _HEADER_ROWS_SINK
     _sig_results = {}  # file_path -> (signature, info)
+    _store = _header_store()
+    _new_rows = []
+    if _store is not None and total_files > 100:
+        _to_read = _store.count_missing(phase1_files)
+        if _to_read >= 0:
+            if SYSTEM_LANGUAGE == 'fr':
+                print(f"   💾 Cache d'en-têtes : {total_files - _to_read} fichier(s) déjà connus, {_to_read} à lire")
+            else:
+                print(f"   💾 Header cache: {total_files - _to_read} file(s) already known, {_to_read} to read")
     if total_files > 100:
         try:
-            from concurrent.futures import ThreadPoolExecutor, as_completed
+            from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
             try:
                 from core.config import get_config
                 _sig_workers = max(2, min(get_config().get_workers(), 8))
@@ -3597,27 +3729,61 @@ def remove_compressed_duplicates(file_list, check_abort=None):
                 import multiprocessing
                 _sig_workers = max(2, min(multiprocessing.cpu_count(), 8))
 
-            def _read_sig(fp):
-                return fp, get_file_signature(fp)
+            def _flush_rows(force=False):
+                if _store is not None and _new_rows and (force or len(_new_rows) >= 500):
+                    _store.put_many(list(_new_rows))
+                    del _new_rows[:]
 
-            with ThreadPoolExecutor(max_workers=_sig_workers) as _sig_ex:
-                _sig_futures = [_sig_ex.submit(_read_sig, fp) for fp in phase1_files]
-                _sig_done = 0
-                desc_text = "📋 Phase 2: Signatures"
-                if TQDM_AVAILABLE:
-                    _sig_iter = tqdm(as_completed(_sig_futures), total=total_files, desc=desc_text, unit="file")
-                else:
-                    _sig_iter = as_completed(_sig_futures)
-                for future in _sig_iter:
-                    if check_abort and callable(check_abort) and check_abort():
-                        _sig_ex.shutdown(wait=False, cancel_futures=True)
-                        return None
-                    fp, (sig, info) = future.result()
-                    _sig_results[fp] = (sig, info)
-                    _sig_done += 1
-                    report_progress(_sig_done, total_files, "phase2")
+            desc_text = "📋 Phase 2: Signatures"
+            if total_files >= 2000:
+                # Processes: parsing a header is CPU work, threads would queue
+                # behind the interpreter lock. Chunks keep the exchanges cheap.
+                with ProcessPoolExecutor(max_workers=_sig_workers) as _sig_ex:
+                    _sig_iter = _sig_ex.map(_signature_task, [str(fp) for fp in phase1_files],
+                                            chunksize=max(16, min(256, total_files // (_sig_workers * 8))))
+                    if TQDM_AVAILABLE:
+                        _sig_iter = tqdm(_sig_iter, total=total_files, desc=desc_text, unit="file")
+                    _sig_done = 0
+                    for fp, (sig, info, rows) in zip(phase1_files, _sig_iter):
+                        if check_abort and callable(check_abort) and check_abort():
+                            _sig_ex.shutdown(wait=False, cancel_futures=True)
+                            _flush_rows(force=True)
+                            return None
+                        _sig_results[fp] = (sig, info)
+                        if info:
+                            cache_header_info(fp, info)
+                        if rows:
+                            _new_rows.extend(rows)
+                            _flush_rows()
+                        _sig_done += 1
+                        report_progress(_sig_done, total_files, "phase2")
+            else:
+                def _read_sig(fp):
+                    return fp, get_file_signature(fp)
+
+                _HEADER_ROWS_SINK = _new_rows
+                with ThreadPoolExecutor(max_workers=_sig_workers) as _sig_ex:
+                    _sig_futures = [_sig_ex.submit(_read_sig, fp) for fp in phase1_files]
+                    _sig_done = 0
+                    if TQDM_AVAILABLE:
+                        _sig_iter = tqdm(as_completed(_sig_futures), total=total_files, desc=desc_text, unit="file")
+                    else:
+                        _sig_iter = as_completed(_sig_futures)
+                    for future in _sig_iter:
+                        if check_abort and callable(check_abort) and check_abort():
+                            _sig_ex.shutdown(wait=False, cancel_futures=True)
+                            return None
+                        fp, (sig, info) = future.result()
+                        _sig_results[fp] = (sig, info)
+                        _sig_done += 1
+                        report_progress(_sig_done, total_files, "phase2")
         except Exception:
             _sig_results = {}  # Fallback to sequential
+        finally:
+            _HEADER_ROWS_SINK = None
+            if _store is not None and _new_rows:
+                _store.put_many(list(_new_rows))
+                del _new_rows[:]
 
     processed = 0
     for file_path in phase1_files:
@@ -4045,221 +4211,11 @@ def open_fits_for_data(file_path, header_only=False, force_format=None):
                 except TypeError:
                     return fits.open(file_path, memmap=False, ignore_missing_simple=True)
 
-# CCD/CMOS sensor database with their characteristics
-SENSORS_DATABASE = {
-    # ZWO Cameras
-    'ASI1600MM': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.8, 'quantum_efficiency': 0.6, 'width_px': 4656, 'height_px': 3520},
-    'ASI1600MM-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.8, 'quantum_efficiency': 0.6, 'width_px': 4656, 'height_px': 3520},
-    'ASI2600MM': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'ASI2600MM-Pro': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'ASI6200MM': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 9576, 'height_px': 6388},
-    'ASI6200MM-Pro': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 9576, 'height_px': 6388},
-    'ASI294MM': {'gain': 120, 'read_noise': 1.2, 'full_well': 42000, 'pixel_size': 4.63, 'quantum_efficiency': 0.75, 'width_px': 4144, 'height_px': 2822},
-    'ASI294MM-Pro': {'gain': 120, 'read_noise': 1.2, 'full_well': 42000, 'pixel_size': 4.63, 'quantum_efficiency': 0.75, 'width_px': 4144, 'height_px': 2822},
-    'ASI533MM': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 3008, 'height_px': 3008},
-    'ASI533MM-Pro': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 3008, 'height_px': 3008},
-    'ASI183MM': {'gain': 111, 'read_noise': 1.1, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.54, 'width_px': 5496, 'height_px': 3672},
-    'ASI183MM-Pro': {'gain': 111, 'read_noise': 1.1, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.54, 'width_px': 5496, 'height_px': 3672},
-    'ASI178MM': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 2.4, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1080},
-    'ASI178MM-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 2.4, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1080},
-    'ASI174MM': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 5.86, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1200},
-    'ASI174MM-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 5.86, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1200},
-    'ASI290MM': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1080},
-    'ASI290MM-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1080},
-    'ASI224MC': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
-    'ASI224MC-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
-    'ASI385MC': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
-    'ASI385MC-Pro': {'gain': 139, 'read_noise': 1.2, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 960},
-    
-    # QHY Cameras
-    'QHY600M': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 9576, 'height_px': 6388},
-    'QHY600M-P': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 9576, 'height_px': 6388},
-    'QHY268M': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'QHY268M-P': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'QHY163M': {'gain': 111, 'read_noise': 1.1, 'full_well': 15000, 'pixel_size': 3.8, 'quantum_efficiency': 0.54, 'width_px': 4656, 'height_px': 3520},
-    'QHY163M-P': {'gain': 111, 'read_noise': 1.1, 'full_well': 15000, 'pixel_size': 3.8, 'quantum_efficiency': 0.54, 'width_px': 4656, 'height_px': 3520},
-    'QHY367C': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6240, 'height_px': 4160},
-    'QHY367C-P': {'gain': 100, 'read_noise': 1.0, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6240, 'height_px': 4160},
-    
-    # FLI Cameras
-    'FLI-ML16200': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 6.0, 'quantum_efficiency': 0.6, 'width_px': 4096, 'height_px': 4096},
-    'FLI-ML8300': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    'FLI-ML11002': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.6, 'width_px': 4008, 'height_px': 2672},
-    'FLI-ML16803': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.6, 'width_px': 4096, 'height_px': 4096},
-    
-    # SBIG Cameras
-    'STF-8300M': {'gain': 0.37, 'read_noise': 9.3, 'full_well': 25000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    'STF-8300C': {'gain': 0.37, 'read_noise': 9.3, 'full_well': 25000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    'STT-8300M': {'gain': 0.37, 'read_noise': 9.3, 'full_well': 25000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    'STT-8300C': {'gain': 0.37, 'read_noise': 9.3, 'full_well': 25000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    
-    # Atik Cameras
-    'ATIK460EXM': {'gain': 0.26, 'read_noise': 6.5, 'full_well': 18000, 'pixel_size': 4.54, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 1024},
-    'ATIK460EXC': {'gain': 0.26, 'read_noise': 6.5, 'full_well': 18000, 'pixel_size': 4.54, 'quantum_efficiency': 0.6, 'width_px': 1280, 'height_px': 1024},
-    'ATIK383L+': {'gain': 0.26, 'read_noise': 6.5, 'full_well': 18000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    'ATIK383L+ Mono': {'gain': 0.26, 'read_noise': 6.5, 'full_well': 18000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    
-    # Moravian Cameras
-    'G3-16200': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 6.0, 'quantum_efficiency': 0.6, 'width_px': 4096, 'height_px': 4096},
-    'G3-8300': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 5.4, 'quantum_efficiency': 0.6, 'width_px': 3326, 'height_px': 2504},
-    'G3-11002': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.6, 'width_px': 4008, 'height_px': 2672},
-    'G3-16803': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.6, 'width_px': 4096, 'height_px': 4096},
-    
-    # Moravian G1 series (representative models)
-    'G1-0300': {'gain': 1.0, 'read_noise': 7.0, 'full_well': 20000, 'pixel_size': 5.6, 'quantum_efficiency': 0.5, 'width_px': 640, 'height_px': 480},
-    'G1-1200': {'gain': 1.0, 'read_noise': 7.0, 'full_well': 20000, 'pixel_size': 3.75, 'quantum_efficiency': 0.5, 'width_px': 1280, 'height_px': 960},
-
-    # Moravian G4 series (large CCDs)
-    'G4-16000': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.6, 'width_px': 4096, 'height_px': 4096},
-    'G4-9000': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 120000, 'pixel_size': 12.0, 'quantum_efficiency': 0.55, 'width_px': 3056, 'height_px': 3056},
-    'G4-11000': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 80000, 'pixel_size': 9.0, 'quantum_efficiency': 0.55, 'width_px': 4008, 'height_px': 2672},
-
-    # Moravian G5 series (modern large-format)
-    'G5-16200': {'gain': 1.4, 'read_noise': 8.5, 'full_well': 90000, 'pixel_size': 6.0, 'quantum_efficiency': 0.6, 'width_px': 4500, 'height_px': 3600},
-    'G5-16803': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.6, 'width_px': 4096, 'height_px': 4096},
-
-    # Additional ZWO Cameras
-    'ASI6200MM': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 9576, 'height_px': 6388},
-    'ASI6200MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 9576, 'height_px': 6388},
-    'ASI2600MM': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
-    'ASI2600MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
-    'ASI2400MM': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
-    'ASI2400MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 6240, 'height_px': 4160},
-    'ASI533MM': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 3008, 'height_px': 3008},
-    'ASI533MC': {'gain': 0.1, 'read_noise': 0.8, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.91, 'width_px': 3008, 'height_px': 3008},
-    'ASI462MM': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
-    'ASI462MC': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
-    'ASI482MM': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
-    'ASI482MC': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
-    'ASI485MM': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
-    'ASI485MC': {'gain': 0.5, 'read_noise': 1.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.84, 'width_px': 1920, 'height_px': 1080},
-    'ASI678MC': {'gain': 0.5, 'read_noise': 0.7, 'full_well': 16000, 'pixel_size': 2.0, 'quantum_efficiency': 0.85, 'width_px': 3840, 'height_px': 2160},
-    'ASI662MC': {'gain': 0.5, 'read_noise': 0.8, 'full_well': 18000, 'pixel_size': 2.9, 'quantum_efficiency': 0.85, 'width_px': 1920, 'height_px': 1080},
-    'ASI585MC': {'gain': 0.5, 'read_noise': 1.2, 'full_well': 30000, 'pixel_size': 2.9, 'quantum_efficiency': 0.9, 'width_px': 3840, 'height_px': 2160},
-    
-    # Additional QHY Cameras
-    'QHY8L': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 5.4, 'quantum_efficiency': 0.75, 'width_px': 1536, 'height_px': 1024},
-    'QHY9M': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 5.4, 'quantum_efficiency': 0.75, 'width_px': 1536, 'height_px': 1024},
-    'QHY10': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 4.65, 'quantum_efficiency': 0.75, 'width_px': 1280, 'height_px': 1024},
-    'QHY11': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 4.65, 'quantum_efficiency': 0.75, 'width_px': 1280, 'height_px': 1024},
-    'QHY12': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 4.65, 'quantum_efficiency': 0.75, 'width_px': 1280, 'height_px': 1024},
-    'QHY168M': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.8, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'QHY168C': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.8, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'QHY183M': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.75, 'width_px': 5496, 'height_px': 3672},
-    'QHY183C': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.75, 'width_px': 5496, 'height_px': 3672},
-    'QHY294M': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 4.63, 'quantum_efficiency': 0.75, 'width_px': 4144, 'height_px': 2822},
-    'QHY294C': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 4.63, 'quantum_efficiency': 0.75, 'width_px': 4144, 'height_px': 2822},
-    'QHY533M': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 3008, 'height_px': 3008},
-    'QHY533C': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 3008, 'height_px': 3008},
-    'QHY268M': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'QHY268C': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'QHY410C': {'gain': 1.0, 'read_noise': 1.1, 'full_well': 80000, 'pixel_size': 5.94, 'quantum_efficiency': 0.8, 'width_px': 6000, 'height_px': 4000},
-    'QHY367C': {'gain': 1.0, 'read_noise': 1.5, 'full_well': 60000, 'pixel_size': 4.88, 'quantum_efficiency': 0.75, 'width_px': 7376, 'height_px': 4928},
-    'QHY247C': {'gain': 1.0, 'read_noise': 1.8, 'full_well': 45000, 'pixel_size': 3.91, 'quantum_efficiency': 0.7, 'width_px': 6000, 'height_px': 4000},
-    
-    # Additional FLI Cameras
-    'FLI-PL16803': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.85, 'width_px': 4096, 'height_px': 4096},
-    'FLI-PL11002': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.85, 'width_px': 4008, 'height_px': 2672},
-    'FLI-PL09000': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 12.0, 'quantum_efficiency': 0.85, 'width_px': 3056, 'height_px': 3056},
-    'FLI-PL4710': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.65, 'quantum_efficiency': 0.85, 'width_px': 1024, 'height_px': 1024},
-    'FLI-PL230': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.65, 'quantum_efficiency': 0.85, 'width_px': 1024, 'height_px': 1024},
-    'FLI-ML16803': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.85, 'width_px': 4096, 'height_px': 4096},
-    'FLI-ML11002': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 9.0, 'quantum_efficiency': 0.85, 'width_px': 4008, 'height_px': 2672},
-    'FLI-ML09000': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 12.0, 'quantum_efficiency': 0.85, 'width_px': 3056, 'height_px': 3056},
-    'FLI-ML4710': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.65, 'quantum_efficiency': 0.85, 'width_px': 1024, 'height_px': 1024},
-    'FLI-ML230': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.65, 'quantum_efficiency': 0.85, 'width_px': 1024, 'height_px': 1024},
-    
-    # Additional Moravian Cameras
-    'G2-8300': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 5.4, 'quantum_efficiency': 0.85, 'width_px': 3326, 'height_px': 2504},
-    'G2-1600': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.4, 'quantum_efficiency': 0.85, 'width_px': 1536, 'height_px': 1024},
-    'G2-4000': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 7.4, 'quantum_efficiency': 0.85, 'width_px': 2048, 'height_px': 2048},
-    'G2-8300M': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 5.4, 'quantum_efficiency': 0.85, 'width_px': 3326, 'height_px': 2504},
-    'G2-1600M': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.4, 'quantum_efficiency': 0.85, 'width_px': 1536, 'height_px': 1024},
-    'G2-4000M': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 7.4, 'quantum_efficiency': 0.85, 'width_px': 2048, 'height_px': 2048},
-    'G3-8300': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 5.4, 'quantum_efficiency': 0.85, 'width_px': 3326, 'height_px': 2504},
-    'G3-1600': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.4, 'quantum_efficiency': 0.85, 'width_px': 1536, 'height_px': 1024},
-    'G3-4000': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 7.4, 'quantum_efficiency': 0.85, 'width_px': 2048, 'height_px': 2048},
-    'G3-8300M': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 5.4, 'quantum_efficiency': 0.85, 'width_px': 3326, 'height_px': 2504},
-    'G3-1600M': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 4.4, 'quantum_efficiency': 0.85, 'width_px': 1536, 'height_px': 1024},
-    'G3-4000M': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 7.4, 'quantum_efficiency': 0.85, 'width_px': 2048, 'height_px': 2048},
-    
-    # Touptek Cameras
-    'Touptek IMX178': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'Touptek IMX183': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.75, 'width_px': 5496, 'height_px': 3672},
-    'Touptek IMX294': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 4.63, 'quantum_efficiency': 0.75, 'width_px': 4144, 'height_px': 2822},
-    'Touptek IMX533': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 3008, 'height_px': 3008},
-    'Touptek IMX571': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'Touptek IMX455': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 9576, 'height_px': 6388},
-    'Touptek IMX461': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'Touptek IMX485': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'Touptek IMX482': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    # Player One (examples)
-    'PLAYER ONE NEPTUNE-C II': {'gain': 1.0, 'read_noise': 0.8, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.85, 'width_px': 1920, 'height_px': 1080},
-    'PLAYER ONE URANUS-C': {'gain': 1.0, 'read_noise': 1.0, 'full_well': 20000, 'pixel_size': 2.9, 'quantum_efficiency': 0.85, 'width_px': 1920, 'height_px': 1080},
-    'PLAYER ONE APOLLO-MINI C': {'gain': 1.0, 'read_noise': 0.9, 'full_well': 18000, 'pixel_size': 2.4, 'quantum_efficiency': 0.85, 'width_px': 5496, 'height_px': 3672},
-    # SVBONY
-    'SVBONY SV305': {'gain': 1.0, 'read_noise': 2.0, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.7, 'width_px': 1920, 'height_px': 1080},
-    'SVBONY SV405CC': {'gain': 1.0, 'read_noise': 1.2, 'full_well': 45000, 'pixel_size': 4.63, 'quantum_efficiency': 0.75, 'width_px': 4144, 'height_px': 2822},
-    'SVBONY SV605CC': {'gain': 1.0, 'read_noise': 1.2, 'full_well': 50000, 'pixel_size': 3.76, 'quantum_efficiency': 0.8, 'width_px': 6248, 'height_px': 4176},
-    # ATIK/FLI (color variants)
-    'ATIK-ONE C': {'gain': 0.26, 'read_noise': 6.5, 'full_well': 18000, 'pixel_size': 4.54, 'quantum_efficiency': 0.5, 'width_px': 3352, 'height_px': 2532},
-    'FLI-ML8300C': {'gain': 1.4, 'read_noise': 9.0, 'full_well': 100000, 'pixel_size': 5.4, 'quantum_efficiency': 0.5, 'width_px': 3326, 'height_px': 2504},
-    # DSLR / Mirrorless (approximate typical values)
-    'CANON 600D': {'gain': 0.9, 'read_noise': 2.7, 'full_well': 25000, 'pixel_size': 4.3, 'quantum_efficiency': 0.5, 'width_px': 5184, 'height_px': 3456},
-    'CANON 750D': {'gain': 0.9, 'read_noise': 2.6, 'full_well': 24000, 'pixel_size': 3.7, 'quantum_efficiency': 0.5, 'width_px': 6000, 'height_px': 4000},
-    'CANON 5D MARK III': {'gain': 0.9, 'read_noise': 2.5, 'full_well': 60000, 'pixel_size': 6.25, 'quantum_efficiency': 0.5, 'width_px': 5760, 'height_px': 3840},
-    'CANON R6': {'gain': 0.9, 'read_noise': 1.5, 'full_well': 70000, 'pixel_size': 6.56, 'quantum_efficiency': 0.6, 'width_px': 5472, 'height_px': 3648},
-    'NIKON D5300': {'gain': 0.9, 'read_noise': 1.8, 'full_well': 24000, 'pixel_size': 3.9, 'quantum_efficiency': 0.5, 'width_px': 6000, 'height_px': 4000},
-    'NIKON D750': {'gain': 0.9, 'read_noise': 1.7, 'full_well': 60000, 'pixel_size': 5.95, 'quantum_efficiency': 0.5, 'width_px': 6016, 'height_px': 4016},
-    'NIKON D850': {'gain': 0.9, 'read_noise': 2.2, 'full_well': 45000, 'pixel_size': 4.35, 'quantum_efficiency': 0.5, 'width_px': 8256, 'height_px': 5504},
-    'NIKON Z6': {'gain': 0.9, 'read_noise': 1.4, 'full_well': 70000, 'pixel_size': 5.94, 'quantum_efficiency': 0.6, 'width_px': 6048, 'height_px': 4024},
-    'SONY A7S': {'gain': 0.9, 'read_noise': 1.0, 'full_well': 80000, 'pixel_size': 8.4, 'quantum_efficiency': 0.65, 'width_px': 4240, 'height_px': 2832},
-    'SONY A7III': {'gain': 0.9, 'read_noise': 1.2, 'full_well': 70000, 'pixel_size': 5.9, 'quantum_efficiency': 0.6, 'width_px': 6000, 'height_px': 4000},
-    'SONY A7RIII': {'gain': 0.9, 'read_noise': 1.5, 'full_well': 60000, 'pixel_size': 4.5, 'quantum_efficiency': 0.55, 'width_px': 7952, 'height_px': 5304},
-    'SIGMA FP': {'gain': 0.9, 'read_noise': 1.5, 'full_well': 60000, 'pixel_size': 5.97, 'quantum_efficiency': 0.5, 'width_px': 6000, 'height_px': 4000},
-    # More Canon
-    'CANON 1100D': {'gain': 0.9, 'read_noise': 3.0, 'full_well': 22000, 'pixel_size': 5.2, 'quantum_efficiency': 0.45, 'width_px': 4272, 'height_px': 2848},
-    'CANON 700D': {'gain': 0.9, 'read_noise': 2.7, 'full_well': 24000, 'pixel_size': 4.3, 'quantum_efficiency': 0.48, 'width_px': 5184, 'height_px': 3456},
-    'CANON 80D': {'gain': 0.9, 'read_noise': 2.4, 'full_well': 25000, 'pixel_size': 3.7, 'quantum_efficiency': 0.5, 'width_px': 6000, 'height_px': 4000},
-    'CANON 90D': {'gain': 0.9, 'read_noise': 2.3, 'full_well': 23000, 'pixel_size': 3.2, 'quantum_efficiency': 0.5, 'width_px': 6960, 'height_px': 4640},
-    'CANON 6D': {'gain': 0.9, 'read_noise': 2.1, 'full_well': 65000, 'pixel_size': 6.55, 'quantum_efficiency': 0.5, 'width_px': 5472, 'height_px': 3648},
-    'CANON 6D MARK II': {'gain': 0.9, 'read_noise': 2.0, 'full_well': 65000, 'pixel_size': 5.76, 'quantum_efficiency': 0.5, 'width_px': 6240, 'height_px': 4160},
-    'CANON R5': {'gain': 0.9, 'read_noise': 1.4, 'full_well': 65000, 'pixel_size': 4.4, 'quantum_efficiency': 0.6, 'width_px': 8192, 'height_px': 5464},
-    'CANON R7': {'gain': 0.9, 'read_noise': 1.6, 'full_well': 26000, 'pixel_size': 3.2, 'quantum_efficiency': 0.55, 'width_px': 6960, 'height_px': 4640},
-    # More Nikon
-    'NIKON D3200': {'gain': 0.9, 'read_noise': 2.4, 'full_well': 22000, 'pixel_size': 3.9, 'quantum_efficiency': 0.45, 'width_px': 6016, 'height_px': 4000},
-    'NIKON D5600': {'gain': 0.9, 'read_noise': 1.7, 'full_well': 24000, 'pixel_size': 3.9, 'quantum_efficiency': 0.5, 'width_px': 6000, 'height_px': 4000},
-    'NIKON D610': {'gain': 0.9, 'read_noise': 1.7, 'full_well': 65000, 'pixel_size': 5.95, 'quantum_efficiency': 0.5, 'width_px': 6016, 'height_px': 4016},
-    'NIKON D780': {'gain': 0.9, 'read_noise': 1.5, 'full_well': 70000, 'pixel_size': 5.94, 'quantum_efficiency': 0.55, 'width_px': 6048, 'height_px': 4024},
-    'NIKON Z7': {'gain': 0.9, 'read_noise': 1.9, 'full_well': 60000, 'pixel_size': 4.35, 'quantum_efficiency': 0.55, 'width_px': 8256, 'height_px': 5504},
-    'NIKON D810': {'gain': 0.9, 'read_noise': 2.2, 'full_well': 45000, 'pixel_size': 4.88, 'quantum_efficiency': 0.5, 'width_px': 7360, 'height_px': 4912},
-    'NIKON D810A': {'gain': 0.9, 'read_noise': 2.1, 'full_well': 45000, 'pixel_size': 4.88, 'quantum_efficiency': 0.52, 'width_px': 7360, 'height_px': 4912},
-    'NIKON Z8': {'gain': 0.9, 'read_noise': 1.8, 'full_well': 60000, 'pixel_size': 4.35, 'quantum_efficiency': 0.58, 'width_px': 8256, 'height_px': 5504},
-    'NIKON Z9': {'gain': 0.9, 'read_noise': 1.8, 'full_well': 60000, 'pixel_size': 4.35, 'quantum_efficiency': 0.58, 'width_px': 8256, 'height_px': 5504},
-    # More Sony
-    'SONY A6000': {'gain': 0.9, 'read_noise': 1.5, 'full_well': 24000, 'pixel_size': 3.9, 'quantum_efficiency': 0.5, 'width_px': 6000, 'height_px': 4000},
-    'SONY A6400': {'gain': 0.9, 'read_noise': 1.4, 'full_well': 26000, 'pixel_size': 3.9, 'quantum_efficiency': 0.55, 'width_px': 6000, 'height_px': 4000},
-    'SONY A6500': {'gain': 0.9, 'read_noise': 1.3, 'full_well': 26000, 'pixel_size': 3.9, 'quantum_efficiency': 0.55, 'width_px': 6000, 'height_px': 4000},
-    'SONY A7IV': {'gain': 0.9, 'read_noise': 1.3, 'full_well': 65000, 'pixel_size': 5.1, 'quantum_efficiency': 0.6, 'width_px': 7008, 'height_px': 4672},
-    
-    # SONY IMX Sensors (Direct sensor references)
-    'IMX178': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'IMX183': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.4, 'quantum_efficiency': 0.75, 'width_px': 5496, 'height_px': 3672},
-    'IMX294': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 4.63, 'quantum_efficiency': 0.75, 'width_px': 4144, 'height_px': 2822},
-    'IMX533': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 3008, 'height_px': 3008},
-    'IMX571': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 6248, 'height_px': 4176},
-    'IMX455': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.76, 'quantum_efficiency': 0.75, 'width_px': 9576, 'height_px': 6388},
-    'IMX461': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'IMX485': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'IMX482': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'IMX224': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 3.75, 'quantum_efficiency': 0.75, 'width_px': 1280, 'height_px': 960},
-    'IMX290': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    'IMX174': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 5.86, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1200},
-    'IMX462': {'gain': 1.0, 'read_noise': 3.5, 'full_well': 15000, 'pixel_size': 2.9, 'quantum_efficiency': 0.75, 'width_px': 1920, 'height_px': 1080},
-    
-    # Default values for unknown sensors
-    'default': {'gain': 100, 'read_noise': 1.0, 'full_well': 20000, 'pixel_size': 3.8, 'quantum_efficiency': 0.6, 'width_px': 1920, 'height_px': 1080}
-}
+# CCD/CMOS sensor database: one table for the whole application
+# (database/cameras.py). The copy that used to live here had drifted
+# (cameras listed twice with contradictory values).
+from database.cameras import (SENSORS_DATABASE, INSTRUMENT_HEADER_MAPPING,
+                              electrons_per_adu)
 
 # Messier objects database with common names in English
 MESSIER_DATABASE = {
@@ -5147,87 +5103,6 @@ TELESCOPE_HEADER_MAPPING = {
     'CHI-1': 'CHI-1', 'CHI-1-CMOS': 'CHI-1-CMOS', 'CHI-1-CCD': 'CHI-1-CCD',
     'CHI-2-CCD': 'CHI-2-CCD', 'CHI-3-CCD': 'CHI-3-CCD', 'SPA-1': 'SPA-1', 'SPA-2': 'SPA-2',
     'AUS-2': 'AUS-2',
-}
-
-# Mapping: INSTRUME header value (uppercase) -> canonical SENSORS_DATABASE key
-# Les valeurs sont normalisées en majuscules avant lookup. Inclure toutes variantes courantes des headers FITS.
-INSTRUMENT_HEADER_MAPPING = {
-    # ZWO (exact header strings often include "ZWO" and model name)
-    'ZWO ASI6200MM PRO': 'ASI6200MM', 'ZWO ASI6200MM': 'ASI6200MM', 'ZWO ASI6200MC PRO': 'ASI6200MC', 'ZWO ASI6200MC': 'ASI6200MC',
-    'ZWO ASI2600MC AIR': 'ASI2600MC', 'ZWO ASI2600MC PRO': 'ASI2600MC', 'ZWO ASI2600MC': 'ASI2600MC', 'ASI2600MC AIR': 'ASI2600MC',
-    'ZWO ASI2600MM PRO': 'ASI2600MM', 'ZWO ASI2600MM': 'ASI2600MM',
-    'ZWO ASI2400MM': 'ASI2400MM', 'ZWO ASI2400MC': 'ASI2400MC',
-    'ZWO ASI533MM PRO': 'ASI533MM', 'ZWO ASI533MM': 'ASI533MM', 'ZWO ASI533MC PRO': 'ASI533MC', 'ZWO ASI533MC': 'ASI533MC',
-    'ZWO ASI294MM PRO': 'ASI294MM', 'ZWO ASI294MM': 'ASI294MM', 'ZWO ASI294MC PRO': 'ASI294MM', 'ZWO ASI294MC': 'ASI294MM',
-    'ZWO ASI183MM PRO': 'ASI183MM', 'ZWO ASI183MM': 'ASI183MM', 'ZWO ASI183MC PRO': 'ASI183MM', 'ZWO ASI183MC': 'ASI183MM',
-    'ZWO ASI1600MM PRO': 'ASI1600MM', 'ZWO ASI1600MM': 'ASI1600MM', 'ZWO ASI1600MC PRO': 'ASI1600MM', 'ZWO ASI1600MC': 'ASI1600MM',
-    'ZWO ASI178MM PRO': 'ASI178MM', 'ZWO ASI178MM': 'ASI178MM', 'ZWO ASI174MM PRO': 'ASI174MM', 'ZWO ASI174MM': 'ASI174MM',
-    'ZWO ASI290MM PRO': 'ASI290MM', 'ZWO ASI290MM': 'ASI290MM', 'ZWO ASI224MC PRO': 'ASI224MC', 'ZWO ASI224MC': 'ASI224MC',
-    'ZWO ASI385MC PRO': 'ASI385MC', 'ZWO ASI385MC': 'ASI385MC',
-    'ZWO ASI585MC': 'ASI585MC', 'ZWO ASI462MC': 'ASI462MC', 'ZWO ASI462MM': 'ASI462MM',
-    'ZWO ASI482MC': 'ASI482MC', 'ZWO ASI482MM': 'ASI482MM', 'ZWO ASI485MC': 'ASI485MC', 'ZWO ASI485MM': 'ASI485MM',
-    'ZWO ASI678MC': 'ASI678MC', 'ZWO ASI662MC': 'ASI662MC',
-    # QHY
-    'QHY600M PRO': 'QHY600M', 'QHY600M-P': 'QHY600M', 'QHY600M': 'QHY600M',
-    'QHY268M PRO': 'QHY268M', 'QHY268M-P': 'QHY268M', 'QHY268M': 'QHY268M', 'QHY268C': 'QHY268C',
-    'QHY410C': 'QHY410C', 'QHY367C': 'QHY367C', 'QHY367C-P': 'QHY367C', 'QHY247C': 'QHY247C',
-    'QHY294M': 'QHY294M', 'QHY294C': 'QHY294C', 'QHY183M': 'QHY183M', 'QHY183C': 'QHY183C',
-    'QHY533M': 'QHY533M', 'QHY533C': 'QHY533C', 'QHY163M': 'QHY163M', 'QHY163M-P': 'QHY163M',
-    'QHY8L': 'QHY8L', 'QHY9M': 'QHY9M', 'QHY10': 'QHY10', 'QHY11': 'QHY11', 'QHY12': 'QHY12',
-    'QHY168M': 'QHY168M', 'QHY168C': 'QHY168C',
-    # FLI
-    'FLI ML16200': 'FLI-ML16200', 'FLI-ML16200': 'FLI-ML16200', 'FLI ML8300': 'FLI-ML8300', 'FLI-ML8300': 'FLI-ML8300',
-    'FLI ML11002': 'FLI-ML11002', 'FLI-ML11002': 'FLI-ML11002', 'FLI ML16803': 'FLI-ML16803', 'FLI-ML16803': 'FLI-ML16803',
-    'FLI PL16803': 'FLI-PL16803', 'FLI-PL16803': 'FLI-PL16803', 'FLI PL11002': 'FLI-PL11002', 'FLI-PL11002': 'FLI-PL11002',
-    'FLI ML8300C': 'FLI-ML8300C', 'FLI-ML8300C': 'FLI-ML8300C',
-    # SBIG
-    'STF-8300M': 'STF-8300M', 'STF-8300C': 'STF-8300C', 'STT-8300M': 'STT-8300M', 'STT-8300C': 'STT-8300C',
-    # Moravian
-    'MORAVIAN G3-16200': 'G3-16200', 'G3-16200': 'G3-16200', 'MORAVIAN G3-8300': 'G3-8300', 'G3-8300': 'G3-8300',
-    'MORAVIAN G3-11002': 'G3-11002', 'G3-11002': 'G3-11002', 'MORAVIAN G3-16803': 'G3-16803', 'G3-16803': 'G3-16803',
-    'MORAVIAN G4-16000': 'G4-16000', 'G4-16000': 'G4-16000', 'MORAVIAN G5-16200': 'G5-16200', 'G5-16200': 'G5-16200',
-    # Atik
-    'ATIK 460EXM': 'ATIK460EXM', 'ATIK460EXM': 'ATIK460EXM', 'ATIK 460EXC': 'ATIK460EXC', 'ATIK460EXC': 'ATIK460EXC',
-    'ATIK 383L+': 'ATIK383L+', 'ATIK383L+': 'ATIK383L+', 'ATIK ONE C': 'ATIK-ONE C', 'ATIK-ONE C': 'ATIK-ONE C',
-    # Touptek
-    'TOUPTEK IMX571': 'Touptek IMX571', 'TOUPTEK IMX533': 'Touptek IMX533', 'TOUPTEK IMX294': 'Touptek IMX294',
-    'TOUPTEK IMX183': 'Touptek IMX183', 'TOUPTEK IMX178': 'Touptek IMX178', 'TOUPTEK IMX455': 'Touptek IMX455',
-    'TOUPTEK IMX461': 'Touptek IMX461', 'TOUPTEK IMX485': 'Touptek IMX485', 'TOUPTEK IMX482': 'Touptek IMX482',
-    # Player One
-    'PLAYER ONE NEPTUNE-C II': 'PLAYER ONE NEPTUNE-C II', 'PLAYER ONE URANUS-C': 'PLAYER ONE URANUS-C',
-    'PLAYER ONE APOLLO-MINI C': 'PLAYER ONE APOLLO-MINI C',
-    # SVBONY
-    'SVBONY SV305': 'SVBONY SV305', 'SVBONY SV405CC': 'SVBONY SV405CC', 'SVBONY SV605CC': 'SVBONY SV605CC',
-    # Canon (EOS / INSTRUME typical values)
-    'CANON EOS 600D': 'CANON 600D', 'CANON EOS REBEL T3I': 'CANON 600D', 'CANON 600D': 'CANON 600D',
-    'CANON EOS 750D': 'CANON 750D', 'CANON EOS REBEL T6I': 'CANON 750D', 'CANON 750D': 'CANON 750D',
-    'CANON EOS 5D MARK III': 'CANON 5D MARK III', 'CANON 5D MARK III': 'CANON 5D MARK III', 'CANON EOS 5D III': 'CANON 5D MARK III',
-    'CANON EOS R6': 'CANON R6', 'CANON R6': 'CANON R6', 'CANON EOS R5': 'CANON R5', 'CANON R5': 'CANON R5',
-    'CANON EOS RA': 'CANON R6', 'CANON EOS R7': 'CANON R7', 'CANON R7': 'CANON R7',
-    'CANON EOS 1100D': 'CANON 1100D', 'CANON 1100D': 'CANON 1100D',
-    'CANON EOS 700D': 'CANON 700D', 'CANON 700D': 'CANON 700D',
-    'CANON EOS 80D': 'CANON 80D', 'CANON 80D': 'CANON 80D',
-    'CANON EOS 90D': 'CANON 90D', 'CANON 90D': 'CANON 90D',
-    'CANON EOS 6D': 'CANON 6D', 'CANON 6D': 'CANON 6D',
-    'CANON EOS 6D MARK II': 'CANON 6D MARK II', 'CANON 6D MARK II': 'CANON 6D MARK II',
-    # Nikon
-    'NIKON D5300': 'NIKON D5300', 'NIKON D750': 'NIKON D750', 'NIKON D850': 'NIKON D850',
-    'NIKON D3200': 'NIKON D3200', 'NIKON D5600': 'NIKON D5600', 'NIKON D610': 'NIKON D610',
-    'NIKON D780': 'NIKON D780', 'NIKON D810': 'NIKON D810', 'NIKON D810A': 'NIKON D810A',
-    'NIKON Z6': 'NIKON Z6', 'NIKON Z7': 'NIKON Z7', 'NIKON Z8': 'NIKON Z8', 'NIKON Z9': 'NIKON Z9',
-    # Sony
-    'SONY ILCE-7S': 'SONY A7S', 'SONY A7S': 'SONY A7S',
-    'SONY ILCE-7M3': 'SONY A7III', 'SONY A7III': 'SONY A7III', 'SONY ILCE-7RM3': 'SONY A7RIII', 'SONY A7RIII': 'SONY A7RIII',
-    'SONY ILCE-6000': 'SONY A6000', 'SONY A6000': 'SONY A6000',
-    'SONY ILCE-6400': 'SONY A6400', 'SONY A6400': 'SONY A6400',
-    'SONY ILCE-6500': 'SONY A6500', 'SONY A6500': 'SONY A6500',
-    'SONY ILCE-7M4': 'SONY A7IV', 'SONY A7IV': 'SONY A7IV',
-    # Sony IMX sensor refs (headers sometimes use sensor only)
-    'IMX571': 'IMX571', 'IMX455': 'IMX455', 'IMX533': 'IMX533', 'IMX294': 'IMX294',
-    'IMX183': 'IMX183', 'IMX178': 'IMX178', 'IMX461': 'IMX461', 'IMX485': 'IMX485', 'IMX482': 'IMX482',
-    'IMX224': 'IMX224', 'IMX290': 'IMX290', 'IMX174': 'IMX174', 'IMX462': 'IMX462',
-    # Sigma
-    'SIGMA FP': 'SIGMA FP', 'SIGMA FP L': 'SIGMA FP',
 }
 
 # Observatory instruments (OHP T120 and IRIS, used by the DU ECU of the
@@ -7314,6 +7189,9 @@ def ask_telescope_characteristics(telescope_name):
         except Exception as e:
             print(f"❌ Unexpected error: {e}")
 
+_SENSOR_MATCH_CACHE = {}
+
+
 def get_sensor_characteristics(device_name):
     """Gets sensor characteristics from database.
     Order: 1) header mapping (exact INSTRUME string), 2) substring match (longest key first).
@@ -7332,13 +7210,18 @@ def get_sensor_characteristics(device_name):
             return SENSORS_DATABASE[canonical]
     
     # 2) Substring match: try longest DB keys first to prefer ASI2600MC over shorter matches
-    for sensor_name, characteristics in sorted(SENSORS_DATABASE.items(), key=lambda x: -len(x[0])):
-        if sensor_name == 'default':
-            continue
-        if sensor_name.upper() in device_clean:
-            return characteristics
-    
-    return SENSORS_DATABASE['default']
+    #    (remembered per name: the table holds 1600 sensors and this is asked for every file)
+    found = _SENSOR_MATCH_CACHE.get(device_clean)
+    if found is None:
+        found = SENSORS_DATABASE['default']
+        for sensor_name, characteristics in sorted(SENSORS_DATABASE.items(), key=lambda x: -len(x[0])):
+            if sensor_name == 'default':
+                continue
+            if sensor_name.upper() in device_clean:
+                found = characteristics
+                break
+        _SENSOR_MATCH_CACHE[device_clean] = found
+    return found
 
 def get_telescope_characteristics(telescope_name):
     """Gets telescope characteristics from database.
@@ -7492,7 +7375,7 @@ def calculate_advanced_snr(fits_file_path, sensor_characteristics, dark_frame_pa
                     calibrated_data = np.maximum(calibrated_data, 0)
             
             # 2. SENSOR PARAMETERS (in electrons)
-            gain_electrons = sensor_characteristics.get('gain', gain_header)  # e-/ADU
+            gain_electrons = electrons_per_adu(header, sensor_characteristics)  # e-/ADU
             read_noise_electrons = sensor_characteristics.get('read_noise', 5.0)  # e- RMS
             quantum_efficiency = sensor_characteristics.get('quantum_efficiency', 0.6)  # 60% default
             dark_current = sensor_characteristics.get('dark_current', 0.1)  # e-/pixel/s
@@ -8039,7 +7922,10 @@ def extract_fits_header_info_fast(file_path, force_format=None):
             # Default: only .xisf is XISF; .xifs/.xif are treated as FITS
             open_as_xisf = file_path_str.endswith('.xisf')
 
-        if open_as_xisf:
+        header = _stored_header(file_path)
+        if header is not None:
+            pass
+        elif open_as_xisf:
             with open_fits_for_data(file_path, header_only=True, force_format='xisf') as hdul:
                 header = get_best_header(hdul)
                 if header is None:
@@ -8183,9 +8069,13 @@ def extract_fits_header_info(file_path, should_analyze_adu=True):
         if not should_analyze_adu:
             file_path_str = str(file_path).lower()
             
+            # Header already read by an earlier phase or a previous analysis?
+            header = _stored_header(file_path)
+            if header is not None:
+                pass
             # For XISF and related compressed formats (.xisf, .xifs, .xif), use full open method
             # These may not work correctly with getheader() and need special handling
-            if file_path_str.endswith(('.xisf', '.xifs', '.xif')):
+            elif file_path_str.endswith(('.xisf', '.xifs', '.xif')):
                 with open_fits_for_data(file_path, header_only=True) as hdul:
                     header = get_best_header(hdul)
                     if header is None:
@@ -9180,6 +9070,10 @@ def extract_fits_header_info(file_path, should_analyze_adu=True):
             print(f"Error reading {file_path.name}: {e}")
         return None
 
+# id(list of files of a target) -> (that list, set of the names it holds)
+_SEEN_FILE_NAMES = {}
+
+
 def process_file_info(info, file, data_by_target, global_data, is_adu_sample=False):
     """
     Processes FITS file information and adds it to collected data
@@ -9236,11 +9130,17 @@ def process_file_info(info, file, data_by_target, global_data, is_adu_sample=Fal
     }
     
     # Check if file already exists to avoid duplication
-    existing_files = [f.get('name', '') for f in data_by_target[target]['files']]
-    if file.name not in existing_files:
-        data_by_target[target]['files'].append(file_data)
-    else:
+    # (set of names kept beside the list: rebuilding the list of names for
+    # every file made this step quadratic on large libraries)
+    target_files = data_by_target[target]['files']
+    seen = _SEEN_FILE_NAMES.get(id(target_files))
+    if seen is None or seen[0] is not target_files or len(seen[1]) != len(target_files):
+        seen = (target_files, {f.get('name', '') for f in target_files})
+        _SEEN_FILE_NAMES[id(target_files)] = seen
+    if file.name in seen[1]:
         return  # Skip processing this duplicate file
+    target_files.append(file_data)
+    seen[1].add(file.name)
     
     # Group by observation date (normalize so one key per night, same as LaTeX/HTML)
     obs_date = normalize_night_date(info.get('observation_date')) or info.get('observation_date')
@@ -9358,7 +9258,7 @@ def _process_file_phase3(file):
         # miss path), so the file is opened only ONCE for detection.
         _detected_true_fmt = None
         if DETECT_WRONG_EXTENSIONS:
-            _detected_true_fmt = detect_true_format(file)
+            _detected_true_fmt = _stored_format(file) or detect_true_format(file)
             ext_fmt = _get_extension_format(file)
             if _detected_true_fmt and ext_fmt and _detected_true_fmt != ext_fmt:
                 _record_extension_mismatch(file, ext_fmt, _detected_true_fmt)
@@ -9536,6 +9436,7 @@ def analyze_folder_recursive(root_folder, workers=1, check_abort=None):
         return None
     
     # Data structure to organize results
+    _SEEN_FILE_NAMES.clear()
     data_by_target = defaultdict(lambda: {
         'files': [],
         'time_by_filter': defaultdict(list),
@@ -9839,9 +9740,7 @@ def analyze_folder_recursive(root_folder, workers=1, check_abort=None):
                     report_progress(processed_count, total_files_for_phase3, "phase3")
                     if pbar: pbar.update(1)
 
-                # Free chunk memory after each batch
                 del chunk_futures, chunk
-                gc.collect()
 
             if pbar: pbar.close()
     else:
@@ -9901,10 +9800,6 @@ def analyze_folder_recursive(root_folder, workers=1, check_abort=None):
                 # Store file for this filter of this target
                 files_by_target_filter[target][basic_info['filter']].append(file)
             
-            # Periodic memory cleanup to prevent slowdown
-            if processed_count % batch_size == 0:
-                import gc
-                gc.collect()
     
     # Print Phase 3 summary
     valid_files_count = sum(len(files) for filters in files_by_target_filter.values() for files in filters.values())
@@ -10009,15 +9904,9 @@ def analyze_folder_recursive(root_folder, workers=1, check_abort=None):
             print(f"   ⏳ Traitement par lots de {p4_chunk_size} fichiers (ProcessPool)...")
             with ProcessPoolExecutor(max_workers=workers) as ex:
                 def _chunked_results_gen():
-                    """Generator yielding results from chunked ProcessPool submissions"""
-                    import gc as _gc
-                    for _cs in range(0, len(tasks), p4_chunk_size):
-                        _chunk = tasks[_cs:_cs + p4_chunk_size]
-                        _futures = [ex.submit(_process_file, t) for t in _chunk]
-                        for _f in as_completed(_futures):
-                            yield _f.result()
-                        del _futures, _chunk
-                        _gc.collect()
+                    """Results in task order; chunks keep the exchanges with the workers cheap"""
+                    _n = 4 if any(_do for _, _do in tasks) else 64
+                    yield from ex.map(_process_file, tasks, chunksize=_n)
 
                 if TQDM_AVAILABLE:
                     progress_bar = create_enhanced_progress_bar(
@@ -10072,15 +9961,9 @@ def analyze_folder_recursive(root_folder, workers=1, check_abort=None):
             p4_chunk_size = min(batch_size * 2, 2000)
             with ProcessPoolExecutor(max_workers=workers) as ex:
                 def _chunked_results_gen_fast():
-                    """Generator yielding results from chunked ProcessPool submissions"""
-                    import gc as _gc
-                    for _cs in range(0, len(tasks), p4_chunk_size):
-                        _chunk = tasks[_cs:_cs + p4_chunk_size]
-                        _futures = [ex.submit(_process_file, t) for t in _chunk]
-                        for _f in as_completed(_futures):
-                            yield _f.result()
-                        del _futures, _chunk
-                        _gc.collect()
+                    """Results in task order; chunks keep the exchanges with the workers cheap"""
+                    _n = 64
+                    yield from ex.map(_process_file, tasks, chunksize=_n)
 
                 if TQDM_AVAILABLE:
                     _consume_results(create_enhanced_progress_bar(
