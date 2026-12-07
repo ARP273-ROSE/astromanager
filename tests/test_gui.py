@@ -58,7 +58,8 @@ def test_fenetre_et_menu_aide(lang):
     assert win.auto_report_action.isCheckable()
     if lang == 'en':
         # rien de français dans l'interface anglaise (menus et onglets)
-        onglets = [win.tab_widget.tabText(i) for i in range(win.tab_widget.count())]
+        onglets = win.tab_labels()
+        assert len(onglets) == 4 + 18
         for t in textes + onglets:
             assert not any(c in t for c in 'éèàçêôûù'), t
     win.close()
@@ -142,3 +143,21 @@ def test_style_fige_et_police_embarquee():
 def test_manuels_pdf_presents():
     for lg in ('fr', 'en'):
         assert (RACINE / 'docs' / f'manuel-{lg}.pdf').stat().st_size > 100_000
+
+
+def test_onglets_par_groupes_construits_a_la_demande():
+    win = _fenetre('fr')
+    # seul l'onglet affiché est construit avant l'apparition de la fenêtre
+    assert 'analysis_tab' in win.__dict__ or win._current_tab_attr() != 'analysis_tab'
+    assert len(win._lazy_tabs) == 17
+    # un accès par attribut construit l'onglet
+    assert win.history_tab is not None and 'history_tab' not in win._lazy_tabs
+    win.show_tab('sky_chart_tab')
+    assert win._current_tab_attr() == 'sky_chart_tab' and 'sky_chart_tab' in win.__dict__
+    assert win._current_tab() is win.sky_chart_tab
+    win._build_all_tabs()
+    assert not win._lazy_tabs
+    for (_g, tabs) in win._TAB_GROUPS:
+        for attr, *_ in tabs:
+            assert win.__dict__[attr].parent() is not None, attr
+    win.close()

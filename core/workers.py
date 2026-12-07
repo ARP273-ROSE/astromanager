@@ -190,7 +190,10 @@ def _compress_single_file(task: Dict) -> Dict:
         actual_output = result.get('output', out_path)
 
         # Step 2: Verify integrity of compressed output
-        if verify_integrity and actual_output and os.path.exists(actual_output):
+        # (skipped when the writer has already re-read the file from disk and
+        # compared its SHA-256 with the source pixels: 'verified')
+        if (verify_integrity and not result.get('verified')
+                and actual_output and os.path.exists(actual_output)):
             verify_result = _verify_output_file(actual_output)
             if not verify_result['success']:
                 return {'success': False, 'file': filepath, 'error': verify_result['error']}

@@ -37,6 +37,33 @@ logger = logging.getLogger(__name__)
 from core import __version__
 
 
+class _LazyTab(QWidget):
+    """Placeholder of a tab: the real widget is created by build()."""
+
+    def __init__(self, attr, module, cls):
+        super().__init__()
+        self.attr = attr
+        self._module = module
+        self._cls = cls
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+
+    def build(self):
+        import importlib
+        try:
+            widget = getattr(importlib.import_module('gui.tabs.' + self._module), self._cls)()
+        except Exception as e:
+            # Un onglet en panne ne doit pas empêcher l'application de démarrer.
+            logger.exception(f"Tab {self.attr} could not be built")
+            label = QLabel(f"⚠ {self._cls}: {e}")
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setWordWrap(True)
+            self._layout.addWidget(label)
+            return None
+        self._layout.addWidget(widget)
+        return widget
+
+
 class AstroManagerWindow(QMainWindow):
     """Main application window"""
 
@@ -171,82 +198,120 @@ class AstroManagerWindow(QMainWindow):
 
         main_layout.addLayout(progress_layout)
 
+    # Onglets rangés par groupes : (libellé EN, libellé FR) puis, par onglet,
+    # (attribut, module de gui.tabs, classe, libellé EN, libellé FR).
+    _TAB_GROUPS = (
+        (("📂 Files", "📂 Fichiers"), (
+            ('analysis_tab', 'analysis_tab', 'AnalysisTab', "📊 Analysis", "📊 Analyse"),
+            ('compression_tab', 'compression_tab', 'CompressionTab', "🗜️ Compression", "🗜️ Compression"),
+            ('asiair_tab', 'asiair_import_tab', 'ASIAIRImportTab', "🔭 ASIAIR Import", "🔭 Import ASIAIR"),
+            ('header_tab', 'header_editor_tab', 'HeaderEditorTab', "✏️ Header Editor", "✏️ Éditeur Headers"),
+            ('disk_tab', 'disk_space_tab', 'DiskSpaceTab', "💾 Disk Space", "💾 Espace Disque"),
+        )),
+        (("⭐ Images", "⭐ Images"), (
+            ('quality_tab', 'quality_tab', 'QualityTab', "⭐ Quality", "⭐ Qualité"),
+            ('image_viewer_tab', 'image_viewer_tab', 'ImageViewerTab', "🖼️ Image Viewer", "🖼️ Visionneuse"),
+            ('cross_section_tab', 'cross_section_tab', 'CrossSectionTab', "📐 Cross-Section", "📐 Coupe Transversale"),
+            ('flat_tab', 'flat_manager_tab', 'FlatManagerTab', "📸 Flat Manager", "📸 Gestion Flats"),
+            ('wbpp_tab', 'wbpp_export_tab', 'WBPPExportTab', "📦 WBPP Export", "📦 Export WBPP"),
+        )),
+        (("🎯 Targets", "🎯 Cibles"), (
+            ('target_tab', 'target_tracking_tab', 'TargetTrackingTab', "🎯 Target Tracking", "🎯 Suivi Cibles"),
+            ('sky_chart_tab', 'sky_chart_tab', 'SkyChartTab', "🌌 Sky Chart", "🌌 Carte du Ciel"),
+            ('calendar_tab', 'calendar_tab', 'CalendarTab', "📅 Calendar", "📅 Calendrier"),
+        )),
+        (("📈 Tracking", "📈 Suivi"), (
+            ('history_tab', 'history_tab', 'HistoryTab', "📈 History", "📈 Historique"),
+            ('analytics_tab', 'analytics_tab', 'AnalyticsTab', "📊 Analytics", "📊 Analytique"),
+            ('pixinsight_tab', 'pixinsight_tab', 'PixInsightTab', "🔬 PixInsight", "🔬 PixInsight"),
+            ('mount_tab', 'mount_tab', 'MountTab', "🔭 Mount", "🔭 Monture"),
+            ('database_tab', 'database_tab', 'DatabaseTab', "📚 Database", "📚 Base de Données"),
+        )),
+    )
+
     def _create_tabs(self):
-        """Create all application tabs"""
-        from gui.tabs.analysis_tab import AnalysisTab
-        from gui.tabs.compression_tab import CompressionTab
-        from gui.tabs.header_editor_tab import HeaderEditorTab
-        from gui.tabs.flat_manager_tab import FlatManagerTab
-        from gui.tabs.target_tracking_tab import TargetTrackingTab
-        from gui.tabs.disk_space_tab import DiskSpaceTab
-        from gui.tabs.history_tab import HistoryTab
-        from gui.tabs.database_tab import DatabaseTab
-        from gui.tabs.asiair_import_tab import ASIAIRImportTab
-        from gui.tabs.pixinsight_tab import PixInsightTab
-        from gui.tabs.mount_tab import MountTab
-        from gui.tabs.sky_chart_tab import SkyChartTab
-        from gui.tabs.calendar_tab import CalendarTab
-        from gui.tabs.quality_tab import QualityTab
-        from gui.tabs.wbpp_export_tab import WBPPExportTab
-        from gui.tabs.analytics_tab import AnalyticsTab
-        from gui.tabs.image_viewer_tab import ImageViewerTab
-        from gui.tabs.cross_section_tab import CrossSectionTab
+        """Create the tab groups; each tab is built on first use.
 
-        self.analysis_tab = AnalysisTab()
-        self.compression_tab = CompressionTab()
-        self.header_tab = HeaderEditorTab()
-        self.flat_tab = FlatManagerTab()
-        self.target_tab = TargetTrackingTab()
-        self.history_tab = HistoryTab()
-        self.database_tab = DatabaseTab()
-        self.disk_tab = DiskSpaceTab()
-        self.asiair_tab = ASIAIRImportTab()
-        self.pixinsight_tab = PixInsightTab()
-        self.mount_tab = MountTab()
-        self.sky_chart_tab = SkyChartTab()
-        self.calendar_tab = CalendarTab()
-        self.quality_tab = QualityTab()
-        self.wbpp_tab = WBPPExportTab()
-        self.analytics_tab = AnalyticsTab()
-        self.image_viewer_tab = ImageViewerTab()
-        self.cross_section_tab = CrossSectionTab()
+        Only the visible tab is built before the window appears. The others
+        are built one per event-loop turn right after, so that they still
+        receive the global signals (analysis results...) as before.
+        """
+        self._lazy_tabs = {}        # attribut -> _LazyTab en attente
+        self._tab_order = []
+        for (group_en, group_fr), tabs in self._TAB_GROUPS:
+            inner = QTabWidget()
+            inner.setDocumentMode(True)
+            for attr, module, cls, en, fr in tabs:
+                holder = _LazyTab(attr, module, cls)
+                self._lazy_tabs[attr] = holder
+                self._tab_order.append(attr)
+                inner.addTab(holder, self._tr(en, fr))
+            inner.currentChanged.connect(self._on_tab_changed)
+            self.tab_widget.addTab(inner, self._tr(group_en, group_fr))
 
-        self.tab_widget.addTab(self.analysis_tab,
-            self._tr("📊 Analysis", "📊 Analyse"))
-        self.tab_widget.addTab(self.compression_tab,
-            self._tr("🗜️ Compression", "🗜️ Compression"))
-        self.tab_widget.addTab(self.asiair_tab,
-            self._tr("🔭 ASIAIR Import", "🔭 Import ASIAIR"))
-        self.tab_widget.addTab(self.header_tab,
-            self._tr("✏️ Header Editor", "✏️ Éditeur Headers"))
-        self.tab_widget.addTab(self.flat_tab,
-            self._tr("📸 Flat Manager", "📸 Gestion Flats"))
-        self.tab_widget.addTab(self.quality_tab,
-            self._tr("⭐ Quality", "⭐ Qualité"))
-        self.tab_widget.addTab(self.wbpp_tab,
-            self._tr("📦 WBPP Export", "📦 Export WBPP"))
-        self.tab_widget.addTab(self.target_tab,
-            self._tr("🎯 Target Tracking", "🎯 Suivi Cibles"))
-        self.tab_widget.addTab(self.sky_chart_tab,
-            self._tr("🌌 Sky Chart", "🌌 Carte du Ciel"))
-        self.tab_widget.addTab(self.calendar_tab,
-            self._tr("📅 Calendar", "📅 Calendrier"))
-        self.tab_widget.addTab(self.pixinsight_tab,
-            self._tr("🔬 PixInsight", "🔬 PixInsight"))
-        self.tab_widget.addTab(self.mount_tab,
-            self._tr("🔭 Mount", "🔭 Monture"))
-        self.tab_widget.addTab(self.history_tab,
-            self._tr("📈 History", "📈 Historique"))
-        self.tab_widget.addTab(self.database_tab,
-            self._tr("📚 Database", "📚 Base de Données"))
-        self.tab_widget.addTab(self.disk_tab,
-            self._tr("💾 Disk Space", "💾 Espace Disque"))
-        self.tab_widget.addTab(self.analytics_tab,
-            self._tr("📊 Analytics", "📊 Analytique"))
-        self.tab_widget.addTab(self.image_viewer_tab,
-            self._tr("🔭 Image Viewer", "🔭 Visionneuse"))
-        self.tab_widget.addTab(self.cross_section_tab,
-            self._tr("📐 Cross-Section", "📐 Coupe Transversale"))
+        last = self.config.get('ui.last_tab', '')
+        if last in self._lazy_tabs:
+            self.show_tab(last)
+        self._build_tab(self._current_tab_attr())
+        QTimer.singleShot(200, self._build_next_tab)
+
+    def _build_tab(self, attr):
+        """Build the tab ``attr`` if needed and return its widget (or None)."""
+        holder = self.__dict__.get('_lazy_tabs', {}).pop(attr, None)
+        if holder is None:
+            return self.__dict__.get(attr)
+        widget = holder.build()
+        if widget is not None:
+            self.__dict__[attr] = widget
+        return widget
+
+    def _build_next_tab(self):
+        """Build one pending tab, then schedule the next one."""
+        for attr in self._tab_order:
+            if attr in self._lazy_tabs:
+                self._build_tab(attr)
+                QTimer.singleShot(20, self._build_next_tab)
+                return
+
+    def _build_all_tabs(self):
+        for attr in list(self._lazy_tabs):
+            self._build_tab(attr)
+
+    def __getattr__(self, name):
+        # Un onglet pas encore construit l'est à la première utilisation.
+        if name in self.__dict__.get('_lazy_tabs', ()):
+            widget = self._build_tab(name)
+            if widget is not None:
+                return widget
+        raise AttributeError(name)
+
+    def _current_tab_attr(self):
+        inner = self.tab_widget.currentWidget()
+        holder = inner.currentWidget() if inner is not None else None
+        return getattr(holder, 'attr', '')
+
+    def _current_tab(self):
+        """The widget of the tab on screen."""
+        return self._build_tab(self._current_tab_attr())
+
+    def show_tab(self, attr):
+        """Bring the tab ``attr`` (e.g. 'history_tab') to the front."""
+        for g in range(self.tab_widget.count()):
+            inner = self.tab_widget.widget(g)
+            for i in range(inner.count()):
+                if getattr(inner.widget(i), 'attr', None) == attr:
+                    self.tab_widget.setCurrentIndex(g)
+                    inner.setCurrentIndex(i)
+                    return
+
+    def tab_labels(self):
+        """Every label of the tab bars (groups, then tabs)."""
+        labels = []
+        for g in range(self.tab_widget.count()):
+            labels.append(self.tab_widget.tabText(g))
+            inner = self.tab_widget.widget(g)
+            labels += [inner.tabText(i) for i in range(inner.count())]
+        return labels
 
     def _init_menu(self):
         """Initialize menu bar"""
@@ -416,11 +481,12 @@ class AstroManagerWindow(QMainWindow):
     # =========================================================================
 
     def _on_tab_changed(self, index):
-        tab_names = ['analysis', 'compression', 'asiair_import',
-                     'header_editor', 'flat_manager', 'target_tracking',
-                     'history', 'database', 'disk_space']
-        if 0 <= index < len(tab_names):
-            signals.tab_changed.emit(index, tab_names[index])
+        if '_lazy_tabs' not in self.__dict__:
+            return      # pendant la construction de la fenêtre
+        attr = self._current_tab_attr()
+        if attr:
+            self._build_tab(attr)
+            signals.tab_changed.emit(index, attr[:-4])
 
     def _on_progress(self, current, total, phase):
         self.progress_bar.setMaximum(total)
@@ -491,7 +557,7 @@ class AstroManagerWindow(QMainWindow):
             self, self._tr("Select Folder", "Sélectionner Dossier"))
         if folder:
             # Set folder in the currently active tab if it has a folder_input
-            current_tab = self.tab_widget.currentWidget()
+            current_tab = self._current_tab()
             if hasattr(current_tab, 'folder_input'):
                 current_tab.folder_input.setText(folder)
 
@@ -1660,6 +1726,7 @@ class AstroManagerWindow(QMainWindow):
         try:
             self.config.set('ui.window_width', self.width())
             self.config.set('ui.window_height', self.height())
+            self.config.set('ui.last_tab', self._current_tab_attr())
             self.config.save_config()
         except Exception:
             pass

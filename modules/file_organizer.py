@@ -155,7 +155,8 @@ def plan_organization(source_folder: str,
 
     # Phase 1: Read all headers in parallel for performance
     file_infos = {}
-    num_workers = min(os.cpu_count() or 4, total, 8)
+    from core.config import io_workers
+    num_workers = io_workers(total)
 
     if num_workers > 1 and total > 5:
         with ProcessPoolExecutor(max_workers=num_workers) as executor:

@@ -67,6 +67,11 @@ def _check_and_install(package_name, import_name=None, pip_name=None):
     if spec is not None:
         return True
     
+    # Self-contained package (embedded Python next to app/, or frozen build):
+    # the dependencies are part of the signed package, never fetched at launch.
+    if _self_contained_package():
+        return False
+
     # Try to install
     print(f"📦 Installing {package_name}...")
     try:
@@ -107,6 +112,16 @@ def _check_and_install(package_name, import_name=None, pip_name=None):
     except Exception as e:
         print(f"   ❌ Error installing {package_name}: {e}")
         return False
+
+def _self_contained_package():
+    """True in the kit package (python/ next to app/) or a frozen build."""
+    import os
+    if getattr(sys, 'frozen', False):
+        return True
+    py = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'python')
+    return (os.path.exists(os.path.join(py, 'python.exe'))
+            or os.path.exists(os.path.join(py, 'bin', 'python3')))
+
 
 def _setup_dependencies():
     """Setup all dependencies automatically."""
@@ -600,12 +615,16 @@ def _ensure_xisf_installed():
     except ImportError:
         pass
 
-    print("INFO: 'xisf' library not found, attempting automatic installation (pip install 'xisf>=0.9,<1')...")
+    if _self_contained_package():
+        XISF_AVAILABLE = False
+        return
+
+    print("INFO: 'xisf' library not found, attempting automatic installation (pip install 'xisf>=1.0.1,<2')...")
     try:
         # Use the same Python interpreter that runs this script.
         # Version bounds pinned (lower from requirements.txt + conservative upper
         # cap) so a brand-new / compromised upstream release is not pulled. [SEC]
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "xisf>=0.9,<1"])
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "xisf>=1.0.1,<2"])
         from xisf import XISF  # noqa: F401
         XISF_AVAILABLE = True
         print("INFO: 'xisf' library installed successfully.")
@@ -5346,11 +5365,9 @@ def escape_latex(text):
         ']': '{]}',
     }
     
-    result = text
-    for char, replacement in replacements.items():
-        result = result.replace(char, replacement)
-    
-    return result
+    # Single pass: a replacement is never escaped a second time
+    # (the braces of \textbackslash{} used to come out as \{\}).
+    return ''.join(replacements.get(ch, ch) for ch in text)
 
 def format_filter_name_latex(filter_name):
     """Format filter name for LaTeX display with Greek letters"""
@@ -13807,7 +13824,7 @@ def generate_latex_report(data_by_target, global_data, output_folder):
                 print(f"   🔄 {_('first_pass')} de {_('latex_compilation')}...")
             else:
                 print(f"   🔄 {_('first_pass')} of {_('latex_compilation')}...")
-            result1 = subprocess.run([latex_exe, '-interaction=nonstopmode', 'astronomical_analysis_report.tex'], 
+            result1 = subprocess.run([latex_exe, '-interaction=nonstopmode', '-no-shell-escape', 'astronomical_analysis_report.tex'], 
                                   capture_output=True, text=True, timeout=120)
             
             # Second pass: resolve cross-references and generate bookmarks
@@ -13815,7 +13832,7 @@ def generate_latex_report(data_by_target, global_data, output_folder):
                 print(f"   🔄 {_('second_pass')}...")
             else:
                 print(f"   🔄 {_('second_pass')}...")
-            result2 = subprocess.run([latex_exe, '-interaction=nonstopmode', 'astronomical_analysis_report.tex'], 
+            result2 = subprocess.run([latex_exe, '-interaction=nonstopmode', '-no-shell-escape', 'astronomical_analysis_report.tex'], 
                                   capture_output=True, text=True, timeout=120)
             
             # Third pass: finalize bookmarks and ensure all references are correct
@@ -13823,7 +13840,7 @@ def generate_latex_report(data_by_target, global_data, output_folder):
                 print(f"   🔄 {_('third_pass')}...")
             else:
                 print(f"   🔄 {_('third_pass')}...")
-            result3 = subprocess.run([latex_exe, '-interaction=nonstopmode', 'astronomical_analysis_report.tex'], 
+            result3 = subprocess.run([latex_exe, '-interaction=nonstopmode', '-no-shell-escape', 'astronomical_analysis_report.tex'], 
                                   capture_output=True, text=True, timeout=120)
             
             # Check if PDF was generated (even if there were warnings)

@@ -849,6 +849,42 @@ class ObservationHistory:
     # Data Cleanup / Maintenance
     # =========================================================================
 
+    @staticmethod
+    def _reassign_observations(c, keep_id: int, dup_id: int) -> None:
+        """Move the observations of ``dup_id`` to ``keep_id``.
+
+        A plain UPDATE violates the unique index ``idx_obs_dedup`` as soon as
+        both targets hold the same night/filter/telescope/camera, which used
+        to roll back the whole merge on every launch. Rows that can move are
+        moved; for the colliding ones the richer row (most frames) wins and
+        the other is dropped.
+        """
+        c.execute("UPDATE OR IGNORE observations SET target_id = ? WHERE target_id = ?",
+                  (keep_id, dup_id))
+        c.execute("SELECT * FROM observations WHERE target_id = ?", (dup_id,))
+        for row in c.fetchall():
+            c.execute("""
+                SELECT id, frame_count FROM observations
+                WHERE target_id = ? AND observation_date = ?
+                  AND COALESCE(filter, '') = COALESCE(?, '')
+                  AND COALESCE(telescope, '') = COALESCE(?, '')
+                  AND COALESCE(camera, '') = COALESCE(?, '')
+            """, (keep_id, row['observation_date'], row['filter'],
+                  row['telescope'], row['camera']))
+            kept = c.fetchone()
+            if kept and (row['frame_count'] or 0) > (kept['frame_count'] or 0):
+                c.execute("""
+                    UPDATE observations SET exposure_time = ?, frame_count = ?,
+                        setup = ?, hfr = ?, fwhm = ?, temperature = ?,
+                        weather_data = ?, file_paths = ?,
+                        notes = COALESCE(notes, ?)
+                    WHERE id = ?
+                """, (row['exposure_time'], row['frame_count'], row['setup'],
+                      row['hfr'], row['fwhm'], row['temperature'],
+                      row['weather_data'], row['file_paths'], row['notes'],
+                      kept['id']))
+            c.execute("DELETE FROM observations WHERE id = ?", (row['id'],))
+
     def merge_duplicate_targets(self) -> int:
         """
         Merge targets that refer to the same physical object.
@@ -884,8 +920,7 @@ class ObservationHistory:
                 ids = [int(x) for x in row['ids'].split(',')]
                 keep_id = min(ids)
                 for dup_id in [i for i in ids if i != keep_id]:
-                    c.execute("UPDATE observations SET target_id = ? WHERE target_id = ?",
-                              (keep_id, dup_id))
+                    self._reassign_observations(c, keep_id, dup_id)
                     c.execute("DELETE FROM targets WHERE id = ?", (dup_id,))
                     removed += 1
                 self.db.update_target_stats(keep_id)
@@ -917,8 +952,7 @@ class ObservationHistory:
                 match_canonical = match_row['canonical_name'] if match_row else None
                 match_otype = match_row['object_type'] if match_row else None
 
-                c.execute("UPDATE observations SET target_id = ? WHERE target_id = ?",
-                          (keep_id, dup_id))
+                self._reassign_observations(c, keep_id, dup_id)
                 c.execute("DELETE FROM targets WHERE id = ?", (dup_id,))
                 removed += 1
                 # Backfill canonical_name and object_type on keeper
@@ -951,8 +985,7 @@ class ObservationHistory:
                     c.execute("SELECT id FROM targets WHERE id = ?", (dup_id,))
                     if not c.fetchone():
                         continue
-                    c.execute("UPDATE observations SET target_id = ? WHERE target_id = ?",
-                              (keep_id, dup_id))
+                    self._reassign_observations(c, keep_id, dup_id)
                     # Copy canonical_name to keeper if missing
                     c.execute("""
                         UPDATE targets SET

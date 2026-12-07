@@ -572,3 +572,17 @@ def get_config() -> ConfigManager:
             if _config_manager is None:
                 _config_manager = ConfigManager()
     return _config_manager
+
+
+def io_workers(total: int, cap: int = 8) -> int:
+    """Worker count for a batch of `total` file reads.
+
+    Follows the configured / auto-detected count (already lowered for hard
+    disks and network shares, where parallel reads fight for the heads)
+    instead of the raw CPU count.
+    """
+    try:
+        configured = get_config().get_workers()
+    except Exception:
+        configured = os.cpu_count() or 4
+    return max(1, min(configured, total, cap))

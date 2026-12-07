@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.5.5 — 2026-12-07
+
+### Interface
+- **Tabs in four groups** (Files, Images, Targets, Tracking) instead of a single row of 18 that did not
+  fit on screen. The window opens on the tab used last.
+- **Faster start-up**: only the visible tab is built before the window appears, the others right after.
+  A tab that fails to load shows its error instead of preventing the application from starting.
+
+### Performance
+- **Frame quality analysis about 3 to 4 times faster, with a quarter of the memory** (62 Mpx frame:
+  3.2 GB down to 0.8 GB per worker, same stars and same FWHM/HFR): vectorised background, background
+  maps interpolated on demand, local maxima searched among the significant pixels only, analytic
+  Jacobians for the Moffat and Gaussian fits.
+- The number of parallel workers follows the free memory, and the header scans of the Flat Manager,
+  WBPP export and file organizer follow the configured worker count (lowered on hard disks and network
+  shares).
+- Compression: the freshly written XISF is no longer read a third time.
+
+### Fixed
+- **History**: merging duplicate targets failed at every start-up when both targets held the same night
+  (unique index), so duplicates were never merged.
+- **XISF writer**: the mandatory `comment` attribute is always written; keywords without it are read by
+  the plate-solving code (they used to be ignored, and WCS keywords could be duplicated).
+- LaTeX report: a backslash in a header value no longer prints stray braces.
+- Background estimation ignores NaN pixels instead of propagating them.
+
+### Security
+- XISF files are written under a temporary name and renamed once verified.
+- The LaTeX report is compiled with `-no-shell-escape`.
+- The self-contained package never runs `pip` at start-up; from sources, `xisf` is installed with the
+  same bounds as `requirements.txt` (the old bound fetched a version that cannot read PixInsight 1.9.6 files).
+
 ## 1.5.4 — 2026-11-24
 
 - Sécurité : Python embarqué 3.14.10 (la 3.12.10 ne recevait plus de correctifs de sécurité sous Windows) ; l'interpréteur téléchargé à la construction est vérifié par son empreinte SHA-256. Rapports d'incident : plus de faux avertissement « vigie sans battement » au démarrage.

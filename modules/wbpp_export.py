@@ -398,7 +398,8 @@ def scan_files(folders: List[str],
 
     # Phase 2: Read headers in parallel for performance
     results = []
-    num_workers = min(os.cpu_count() or 4, total, 8)
+    from core.config import io_workers
+    num_workers = io_workers(total)
 
     if num_workers > 1 and total > 5:
         with ProcessPoolExecutor(max_workers=num_workers) as executor:

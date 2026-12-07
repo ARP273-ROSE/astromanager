@@ -442,7 +442,11 @@ class XISFWriter:
             raise ValueError(f"XISF XML validation failed (malformed header): {e}")
 
         # ── Write XISF file ──
-        with open(self.filepath, 'wb') as f:
+        # Written under a temporary name and renamed once verified: a crash or
+        # a folder watcher never sees a truncated .xisf under its final name.
+        final_path = self.filepath
+        part_path = final_path + '.part'
+        with open(part_path, 'wb') as f:
             f.write(b'XISF0100')
             # Header length includes padding (XISF 1.0 / PixInsight conformance)
             f.write(struct.pack('<I', len(xml_bytes) + padding))
@@ -461,7 +465,7 @@ class XISFWriter:
 
         # ── Post-write verification: re-read the file and compare ──
         try:
-            reader = XISFReader(self.filepath)
+            reader = XISFReader(part_path)
             read_data, _ = reader.read_image()
             if read_data.shape != data.shape:
                 raise ValueError(
@@ -478,10 +482,11 @@ class XISFWriter:
                     "Post-write verification failed: data corrupted on disk"
                 )
             logger.debug("XISF post-write verification passed")
+            os.replace(part_path, final_path)
         except Exception as e:
             # Delete the corrupt/unverified file
             try:
-                os.remove(self.filepath)
+                os.remove(part_path)
             except OSError:
                 pass
             raise ValueError(f"XISF post-write verification failed: {e}")
@@ -588,11 +593,9 @@ class XISFWriter:
                 else:
                     value = self._escape_xml(str(raw))
                 comment = self._escape_xml(str(card.comment)) if card.comment else ""
-                line = f'    <FITSKeyword name="{keyword}" value="{value}"'
-                if comment:
-                    line += f' comment="{comment}"'
-                line += ' />'
-                parts.append(line)
+                # comment is mandatory (XISF 1.0, 11.6.1), even when empty
+                parts.append(f'    <FITSKeyword name="{keyword}" value="{value}" '
+                             f'comment="{comment}" />')
 
         parts.append('  </Image>')
 

@@ -655,10 +655,11 @@ def read_xisf_header_fast(filepath: str) -> Optional[Dict[str, Dict]]:
 
         keywords = {}
         for m in re.finditer(
-            r'<FITSKeyword\s+name="([^"]+)"\s+value="([^"]*)"\s+comment="([^"]*)"',
+            r'<FITSKeyword\s+name="([^"]+)"\s+value="([^"]*)"(?:\s+comment="([^"]*)")?',
             xml_data
         ):
-            name, value, comment = m.group(1), m.group(2), m.group(3)
+            # files written before 1.5.5 have no comment attribute when empty
+            name, value, comment = m.group(1), m.group(2), m.group(3) or ''
             keywords[name] = {'value': value, 'comment': comment}
         return keywords
     except Exception as e:
@@ -923,7 +924,7 @@ def _update_xisf_header_inplace(filepath: str, wcs_solution: Dict) -> bool:
     # Remove existing WCS keywords to avoid duplicates
     for key in _WCS_KEYS:
         xml_data = re.sub(
-            rf'<FITSKeyword\s+name="{key}"\s+value="[^"]*"\s+comment="[^"]*"\s*/?>',
+            rf'<FITSKeyword\s+name="{key}"\s+value="[^"]*"(?:\s+comment="[^"]*")?\s*/?>',
             '', xml_data
         )
 

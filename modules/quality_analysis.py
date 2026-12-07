@@ -12,7 +12,7 @@ detection (no photutils dependency).
 
 Features:
   - Background estimation via sigma-clipped median on mesh grid
-  - Peak detection using scipy.ndimage.maximum_filter
+  - Peak detection: local maxima among the pixels above the SNR threshold
   - 2D Moffat PSF fitting with Gaussian fallback
   - Per-star metrics: FWHM, HFR, eccentricity, SNR, theta
   - Per-frame aggregated metrics + weighted quality score 0-100
@@ -29,13 +29,12 @@ import time
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
 try:
-    from scipy import ndimage, optimize
+    from scipy import optimize
     SCIPY_AVAILABLE = True
 except ImportError:
     SCIPY_AVAILABLE = False
@@ -172,7 +171,6 @@ def _read_image_data(filepath: str) -> Tuple[np.ndarray, dict]:
         if not XISF_AVAILABLE:
             raise ValueError("xisf library not available — cannot read XISF files")
         xisf_obj = XISF(filepath)
-        file_meta = xisf_obj.get_file_metadata()
         images_meta = xisf_obj.get_images_metadata()
         data = xisf_obj.read_image(0)
         # Build a flat header dict from XISF metadata
@@ -300,6 +298,165 @@ def _extract_plate_scale(header: dict) -> float:
 # Background estimation
 # ---------------------------------------------------------------------------
 
+class _GridInterp:
+    """Bilinear interpolation of a coarse (ny, nx) grid over an (h, w) image.
+
+    Same geometry as ``scipy.ndimage.zoom(grid, order=1)`` (grid corners map
+    to image corners). The full-resolution map is never needed: a band of
+    rows, scattered points or a single pixel ``interp[y, x]`` are evaluated
+    on demand, which keeps a 60 Mpx frame out of the memory bus.
+    """
+
+    def __init__(self, grid: np.ndarray, h: int, w: int):
+        self.grid = np.asarray(grid, dtype=np.float32)
+        self.shape = (h, w)
+        ny, nx = self.grid.shape
+        self._sy = (ny - 1) / (h - 1) if ny > 1 and h > 1 else 0.0
+        self._sx = (nx - 1) / (w - 1) if nx > 1 and w > 1 else 0.0
+        self._ny, self._nx = ny, nx
+        x0, x1, tx = self._axis(np.arange(w), self._sx, nx)
+        # grid interpolated along x once: (ny, w)
+        self._rows = self.grid[:, x0] * (1.0 - tx) + self.grid[:, x1] * tx
+
+    @staticmethod
+    def _axis(pos, scale, n_in):
+        if n_in == 1:
+            z = np.zeros(np.shape(pos), dtype=np.intp)
+            return z, z, np.zeros(np.shape(pos), dtype=np.float32)
+        p = np.asarray(pos, dtype=np.float64) * scale
+        i0 = np.clip(p.astype(np.intp), 0, n_in - 2)
+        return i0, i0 + 1, (p - i0).astype(np.float32)
+
+    def band(self, y_start: int, y_stop: int) -> np.ndarray:
+        """Rows y_start..y_stop-1 at full width, float32."""
+        y0, y1, ty = self._axis(np.arange(y_start, y_stop), self._sy, self._ny)
+        out = self._rows[y0]
+        out += (self._rows[y1] - out) * ty[:, None]
+        return out
+
+    def points(self, ys, xs) -> np.ndarray:
+        """Values at scattered pixels (ys and xs broadcast together)."""
+        y0, y1, ty = self._axis(ys, self._sy, self._ny)
+        x0, x1, tx = self._axis(xs, self._sx, self._nx)
+        g = self.grid
+        top = g[y0, x0] + (g[y0, x1] - g[y0, x0]) * tx
+        bottom = g[y1, x0] + (g[y1, x1] - g[y1, x0]) * tx
+        return top + (bottom - top) * ty
+
+    def __getitem__(self, yx):
+        y, x = yx
+        return float(self.points(np.asarray(y), np.asarray(x)))
+
+    def median(self, step: int = 8) -> float:
+        """Median of the map, sampled every `step` pixels (the map is smooth)."""
+        h, w = self.shape
+        ys = np.arange(0, h, step)[:, None]
+        xs = np.arange(0, w, step)[None, :]
+        return float(np.median(self.points(ys, xs)))
+
+    def full(self) -> np.ndarray:
+        """The whole (h, w) map, float32."""
+        h, w = self.shape
+        out = np.empty((h, w), dtype=np.float32)
+        for a in range(0, h, 256):
+            out[a:a + 256] = self.band(a, min(a + 256, h))
+        return out
+
+
+def _upsample_bilinear(grid: np.ndarray, h: int, w: int) -> np.ndarray:
+    """Bilinear upsampling of a coarse grid to (h, w), in float32."""
+    return _GridInterp(grid, h, w).full()
+
+
+def _background_grids(data: np.ndarray, mesh_size: int, sigma_clip_iters: int,
+                      sigma_low: float, sigma_high: float
+                      ) -> Tuple[np.ndarray, np.ndarray]:
+    """Sigma-clipped median and MAD noise of every mesh cell, vectorised.
+
+    Every cell is sampled on a regular sub-grid (at least ~1000 pixels per
+    cell, which fixes the background to a few percent of the noise), sorted
+    once, and the clipping then works on index ranges of the sorted rows:
+    no Python loop over the cells.
+    """
+    h, w = data.shape
+    ny = max(1, h // mesh_size)
+    nx = max(1, w // mesh_size)
+    ch, cw = h // ny, w // nx
+    step = max(1, min(ch, cw) // 32)
+    oy = np.arange(0, ch, step)
+    ox = np.arange(0, cw, step)
+    ys = (np.arange(ny) * h // ny)[:, None] + oy[None, :]       # (ny, sy)
+    xs = (np.arange(nx) * w // nx)[:, None] + ox[None, :]       # (nx, sx)
+    n = len(oy) * len(ox)
+    cells = data[ys[:, None, :, None], xs[None, :, None, :]].reshape(ny * nx, n)
+    cells = np.sort(cells, axis=1)                              # NaN last
+    ncell = cells.shape[0]
+    rows = np.arange(ncell)
+    idx = np.arange(n, dtype=np.int32)[None, :]
+
+    lo = np.zeros(ncell, dtype=np.int64)
+    hi = n - np.isnan(cells).sum(axis=1).astype(np.int64)       # NaN ignored
+
+    def _median(lo_, hi_):
+        cnt = hi_ - lo_
+        ok = cnt > 0
+        i0 = np.where(ok, lo_ + (cnt - 1) // 2, 0)
+        i1 = np.where(ok, lo_ + cnt // 2, 0)
+        med = 0.5 * (cells[rows, i0].astype(np.float64) + cells[rows, i1])
+        return np.where(ok, med, 0.0)
+
+    def _mad(lo_, hi_, med):
+        # Deviations of the kept range; the removed entries are replaced by
+        # -inf / +inf in equal numbers, so the central order statistics of the
+        # full row are those of the kept range.
+        cnt = hi_ - lo_
+        removed = n - cnt
+        dev = np.abs(cells - med[:, None].astype(np.float32))
+        if removed.any():
+            half = removed // 2
+            lo_c, hi_c = lo_[:, None], hi_[:, None]
+            out = (idx < lo_c) | (idx >= hi_c)
+            # the first `half` removed entries, in row order, go to -inf
+            neg = (idx < np.minimum(lo_, half)[:, None]) | \
+                  ((idx >= hi_c) & (idx < (hi_ + half - lo_)[:, None]))
+            dev[out] = np.inf
+            dev[neg] = -np.inf
+        if n == 1:
+            return np.where(cnt > 0, dev[:, 0], 0.0).astype(np.float64)
+        k = n // 2
+        part = np.partition(dev, [k - 1, k], axis=1)
+        low = part[:, k - 1].astype(np.float64)
+        high = part[:, k].astype(np.float64)
+        with np.errstate(invalid='ignore'):     # empty rows: -inf + inf
+            middle = 0.5 * (low + high)
+        if n % 2:           # odd row length
+            even_removed, odd_removed = high, middle
+        else:
+            even_removed, odd_removed = middle, low
+        mad = np.where(removed % 2 == 0, even_removed, odd_removed)
+        return np.where(cnt > 0, mad, 0.0)
+
+    active = np.ones(ncell, dtype=bool)
+    for _ in range(sigma_clip_iters):
+        active &= (hi - lo) >= 5
+        if not active.any():
+            break
+        med = _median(lo, hi)
+        sigma = _mad(lo, hi, med) * 1.4826
+        active &= sigma > 0
+        lower = (med - sigma_low * sigma).astype(np.float32)[:, None]
+        upper = (med + sigma_high * sigma).astype(np.float32)[:, None]
+        new_lo = np.maximum(lo, (cells < lower).sum(axis=1))
+        new_hi = np.minimum(hi, (cells <= upper).sum(axis=1))
+        active &= (new_hi - new_lo) >= 5
+        lo = np.where(active, new_lo, lo)
+        hi = np.where(active, new_hi, hi)
+
+    bg = _median(lo, hi)
+    noise = _mad(lo, hi, bg) * 1.4826
+    return bg.reshape(ny, nx), noise.reshape(ny, nx)
+
+
 def estimate_background(data: np.ndarray, mesh_size: int = DEFAULT_MESH_SIZE,
                         sigma_clip_iters: int = DEFAULT_SIGMA_CLIP_ITERS,
                         sigma_low: float = DEFAULT_SIGMA_CLIP_LOW,
@@ -310,62 +467,109 @@ def estimate_background(data: np.ndarray, mesh_size: int = DEFAULT_MESH_SIZE,
     with sigma-clipped statistics.
 
     Returns:
-        (background_map, noise_map) — same shape as input data.
+        (background_map, noise_map) — float32, same shape as input data.
     """
     h, w = data.shape
-    ny = max(1, h // mesh_size)
-    nx = max(1, w // mesh_size)
-
-    bg_grid = np.zeros((ny, nx), dtype=np.float64)
-    noise_grid = np.zeros((ny, nx), dtype=np.float64)
-
-    for iy in range(ny):
-        y0 = iy * h // ny
-        y1 = (iy + 1) * h // ny
-        for ix in range(nx):
-            x0 = ix * w // nx
-            x1 = (ix + 1) * w // nx
-            cell = data[y0:y1, x0:x1].ravel()
-
-            # Sigma-clipped median for background, MAD for noise.
-            # `cell` is already a fresh array (ravel of a non-contiguous slice)
-            # and is only rebound below (never mutated in place), so no copy.
-            clipped = cell
-            for _ in range(sigma_clip_iters):
-                if len(clipped) < 5:
-                    break
-                med = np.median(clipped)
-                mad = np.median(np.abs(clipped - med))
-                sigma_est = mad * 1.4826  # MAD → sigma
-                if sigma_est <= 0:
-                    break
-                mask = (clipped >= med - sigma_low * sigma_est) & \
-                       (clipped <= med + sigma_high * sigma_est)
-                if mask.sum() < 5:
-                    break
-                clipped = clipped[mask]
-
-            bg_grid[iy, ix] = np.median(clipped) if len(clipped) > 0 else 0.0
-            mad_val = np.median(np.abs(clipped - bg_grid[iy, ix])) if len(clipped) > 0 else 0.0
-            noise_grid[iy, ix] = mad_val * 1.4826
-
-    # Bilinear interpolation to full resolution
-    from scipy.ndimage import zoom
-    zoom_y = h / ny
-    zoom_x = w / nx
-    background_map = zoom(bg_grid, (zoom_y, zoom_x), order=1)
-    noise_map = zoom(noise_grid, (zoom_y, zoom_x), order=1)
-
-    # Ensure output shape matches input exactly
-    background_map = background_map[:h, :w]
-    noise_map = noise_map[:h, :w]
-
-    return background_map, noise_map
+    bg_grid, noise_grid = _background_grids(
+        data, mesh_size, sigma_clip_iters, sigma_low, sigma_high)
+    return _upsample_bilinear(bg_grid, h, w), _upsample_bilinear(noise_grid, h, w)
 
 
 # ---------------------------------------------------------------------------
 # Star detection
 # ---------------------------------------------------------------------------
+
+def _detect_peaks(data: np.ndarray, bg: _GridInterp, noise: _GridInterp,
+                  snr_threshold: float, edge_margin: int,
+                  saturation_fraction: float, peak_separation: int,
+                  max_stars: int) -> List[Tuple[int, int, float, float]]:
+    """Star candidates: significant, unsaturated local maxima of data - bg.
+
+    The frame is scanned once, band by band, for the pixels above the SNR
+    threshold (a few in a thousand); the local-maximum test then only looks
+    at the neighbourhood of those pixels instead of filtering the whole frame.
+    """
+    h, w = data.shape
+    sat_level = np.nanmax(data) * saturation_fraction
+
+    if edge_margin > 0 and 2 * edge_margin < min(h, w):
+        ya, yb, xa, xb = edge_margin, h - edge_margin, edge_margin, w - edge_margin
+    else:
+        ya, yb, xa, xb = 0, h, 0, w
+
+    # 1. Pixels above the SNR threshold
+    rows_l, cols_l = [], []
+    for a in range(ya, yb, 128):
+        b = min(a + 128, yb)
+        noise_b = noise.band(a, b)[:, xa:xb]
+        sub = data[a:b, xa:xb] - bg.band(a, b)[:, xa:xb]
+        rr, cc = np.nonzero((sub >= snr_threshold * noise_b) & (noise_b > 0))
+        if len(rr):
+            rows_l.append(rr + a)
+            cols_l.append(cc + xa)
+    if not rows_l:
+        return []
+    rows = np.concatenate(rows_l)
+    cols = np.concatenate(cols_l)
+
+    def _window(r, c, radius):
+        """data - bg on the (2*radius+1)^2 window of every (r, c)."""
+        off = np.arange(-radius, radius + 1)
+        yy = np.clip(r[:, None, None] + off[None, :, None], 0, h - 1)
+        xx = np.clip(c[:, None, None] + off[None, None, :], 0, w - 1)
+        return data[yy, xx] - bg.points(yy, xx)
+
+    def _is_max(r, c, radius):
+        keep = np.zeros(len(r), dtype=bool)
+        chunk = max(1, 4_000_000 // (2 * radius + 1) ** 2)
+        for i in range(0, len(r), chunk):
+            win = _window(r[i:i + chunk], c[i:i + chunk], radius)
+            centre = win[:, radius, radius]
+            keep[i:i + chunk] = centre >= win.reshape(len(centre), -1).max(axis=1)
+        return keep
+
+    # 2. Local maxima: cheap 3x3 test first, full neighbourhood on survivors
+    if peak_separation > 1:
+        keep = _is_max(rows, cols, 1)
+        rows, cols = rows[keep], cols[keep]
+    keep = _is_max(rows, cols, peak_separation)
+    keep &= data[rows, cols] < sat_level
+    rows, cols = rows[keep], cols[keep]
+    if len(rows) == 0:
+        return []
+
+    # 3. Flux in a small aperture (5x5) and peak values
+    stars = []
+    for i in range(0, len(rows), 50_000):
+        win = _window(rows[i:i + 50_000], cols[i:i + 50_000], 2)
+        # windows are clipped at the frame border: do not count a pixel twice
+        off = np.arange(-2, 3)
+        rr = rows[i:i + 50_000, None] + off[None, :]
+        cc = cols[i:i + 50_000, None] + off[None, :]
+        inside = (((rr >= 0) & (rr < h))[:, :, None] & ((cc >= 0) & (cc < w))[:, None, :])
+        flux = np.where(inside & (win > 0), win, 0.0).reshape(len(win), -1).sum(axis=1)
+        peak = win[:, 2, 2]
+        stars += [(int(c), int(r), float(f), float(p))
+                  for r, c, f, p in zip(rows[i:i + 50_000], cols[i:i + 50_000], flux, peak)]
+
+    # Sort by flux descending, keep top N
+    stars.sort(key=lambda s: s[2], reverse=True)
+    return stars[:max_stars]
+
+
+class _MapInterp:
+    """A full-resolution map behind the interface of _GridInterp."""
+
+    def __init__(self, full_map: np.ndarray):
+        self._map = full_map
+        self.shape = full_map.shape
+
+    def band(self, y_start, y_stop):
+        return self._map[y_start:y_stop]
+
+    def points(self, ys, xs):
+        return self._map[ys, xs]
+
 
 def detect_stars(data: np.ndarray,
                  background_map: np.ndarray,
@@ -383,65 +587,9 @@ def detect_stars(data: np.ndarray,
         List of (x, y, flux, peak) tuples, sorted by flux descending,
         limited to max_stars entries. x/y are pixel coordinates (col, row).
     """
-    if not SCIPY_AVAILABLE:
-        logger.error("scipy not available — star detection disabled")
-        return []
-
-    h, w = data.shape
-    bg_sub = data - background_map
-
-    # Compute saturation threshold from raw data
-    data_max = np.nanmax(data)
-    sat_level = data_max * saturation_fraction
-
-    # Local maximum filter — peaks must be the local max within a neighborhood
-    neighborhood_size = 2 * peak_separation + 1
-    local_max = ndimage.maximum_filter(bg_sub, size=neighborhood_size)
-    is_peak = (bg_sub == local_max)
-
-    # SNR threshold: signal / noise > threshold
-    with np.errstate(divide='ignore', invalid='ignore'):
-        snr_map = np.where(noise_map > 0, bg_sub / noise_map, 0.0)
-    is_significant = snr_map >= snr_threshold
-
-    # Edge exclusion
-    edge_mask = np.zeros((h, w), dtype=bool)
-    if edge_margin > 0 and 2 * edge_margin < min(h, w):
-        edge_mask[edge_margin:h - edge_margin, edge_margin:w - edge_margin] = True
-    else:
-        edge_mask[:] = True
-
-    # Saturation rejection
-    not_saturated = data < sat_level
-
-    # Combine all masks
-    candidates = is_peak & is_significant & edge_mask & not_saturated
-
-    # Extract coordinates (row, col)
-    rows, cols = np.where(candidates)
-    if len(rows) == 0:
-        return []
-
-    # Compute flux in a small aperture (5×5) and peak values
-    aperture_r = 2
-    stars = []
-    for r, c in zip(rows, cols):
-        y0 = max(0, r - aperture_r)
-        y1 = min(h, r + aperture_r + 1)
-        x0 = max(0, c - aperture_r)
-        x1 = min(w, c + aperture_r + 1)
-        cutout = bg_sub[y0:y1, x0:x1]
-        flux = float(np.sum(cutout[cutout > 0]))
-        peak_val = float(bg_sub[r, c])
-        snr_val = float(snr_map[r, c])
-        stars.append((int(c), int(r), flux, peak_val, snr_val))
-
-    # Sort by flux descending, keep top N
-    stars.sort(key=lambda s: s[2], reverse=True)
-    stars = stars[:max_stars]
-
-    # Return (x, y, flux, peak) — drop snr from tuple for external interface
-    return [(s[0], s[1], s[2], s[3]) for s in stars]
+    return _detect_peaks(data, _MapInterp(background_map), _MapInterp(noise_map),
+                         snr_threshold, edge_margin, saturation_fraction,
+                         peak_separation, max_stars)
 
 
 # ---------------------------------------------------------------------------
@@ -475,6 +623,73 @@ def _gaussian_2d(xy, amplitude, x0, y0, sigma_x, sigma_y, theta, offset):
     exponent = -0.5 * ((xr / max(sigma_x, 1e-6)) ** 2 +
                         (yr / max(sigma_y, 1e-6)) ** 2)
     return (amplitude * np.exp(exponent) + offset).ravel()
+
+
+def _moffat_2d_jac(xy, amplitude, x0, y0, alpha_x, alpha_y, beta, theta, offset):
+    """Analytic Jacobian of _moffat_2d (one column per parameter)."""
+    x, y = xy
+    cos_t = math.cos(theta)
+    sin_t = math.sin(theta)
+    ax = max(alpha_x, 1e-6)
+    ay = max(alpha_y, 1e-6)
+    dx = (x - x0).ravel()
+    dy = (y - y0).ravel()
+    xr = cos_t * dx + sin_t * dy
+    yr = -sin_t * dx + cos_t * dy
+    u = xr / ax
+    v = yr / ay
+    base = 1.0 + u * u + v * v
+    powb = base ** (-beta)
+    g = (-beta * amplitude) * powb / base       # d f / d base
+    jac = np.empty((dx.size, 8), dtype=np.float64)
+    jac[:, 0] = powb
+    jac[:, 1] = g * (-2.0 * u * cos_t / ax + 2.0 * v * sin_t / ay)
+    jac[:, 2] = g * (-2.0 * u * sin_t / ax - 2.0 * v * cos_t / ay)
+    jac[:, 3] = g * (-2.0 * u * u / ax)
+    jac[:, 4] = g * (-2.0 * v * v / ay)
+    jac[:, 5] = -amplitude * powb * np.log(base)
+    jac[:, 6] = g * (2.0 * u * yr / ax - 2.0 * v * xr / ay)
+    jac[:, 7] = 1.0
+    return jac
+
+
+def _gaussian_2d_jac(xy, amplitude, x0, y0, sigma_x, sigma_y, theta, offset):
+    """Analytic Jacobian of _gaussian_2d (one column per parameter)."""
+    x, y = xy
+    cos_t = math.cos(theta)
+    sin_t = math.sin(theta)
+    sx = max(sigma_x, 1e-6)
+    sy = max(sigma_y, 1e-6)
+    dx = (x - x0).ravel()
+    dy = (y - y0).ravel()
+    xr = cos_t * dx + sin_t * dy
+    yr = -sin_t * dx + cos_t * dy
+    u = xr / sx
+    v = yr / sy
+    e = np.exp(-0.5 * (u * u + v * v))
+    g = -0.5 * amplitude * e                    # d f / d (u^2 + v^2)
+    jac = np.empty((dx.size, 7), dtype=np.float64)
+    jac[:, 0] = e
+    jac[:, 1] = g * (-2.0 * u * cos_t / sx + 2.0 * v * sin_t / sy)
+    jac[:, 2] = g * (-2.0 * u * sin_t / sx - 2.0 * v * cos_t / sy)
+    jac[:, 3] = g * (-2.0 * u * u / sx)
+    jac[:, 4] = g * (-2.0 * v * v / sy)
+    jac[:, 5] = g * (2.0 * u * yr / sx - 2.0 * v * xr / sy)
+    jac[:, 6] = 1.0
+    return jac
+
+
+def _curve_fit_bounded(model, jac, xy, values, p0, bounds_lo, bounds_hi):
+    """Bounded least-squares fit of ``model`` with its analytic Jacobian.
+
+    (The unconstrained Levenberg-Marquardt of MINPACK is faster but was
+    measured to stop on worse minima for these 8-parameter profiles.)
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        popt, _ = optimize.curve_fit(model, xy, values, p0=p0, jac=jac,
+                                     bounds=(bounds_lo, bounds_hi), maxfev=500)
+    return popt
 
 
 def _compute_hfr(cutout: np.ndarray, cx: float, cy: float) -> float:
@@ -524,8 +739,8 @@ def fit_star_psf(data: np.ndarray,
     Args:
         data: Full 2D image array.
         x, y: Star candidate position (col, row).
-        background_map: Background level map.
-        noise_map: Background noise map.
+        background_map: Background level map (array or _GridInterp).
+        noise_map: Background noise map (array or _GridInterp).
         cutout_radius: Half-size of fitting cutout.
 
     Returns:
@@ -573,14 +788,9 @@ def fit_star_psf(data: np.ndarray,
         bounds_lo = [0, r - 3, r - 3, 0.5, 0.5, 1.0, -math.pi, -peak_val * 0.5]
         bounds_hi = [peak_val * 2, r + 3, r + 3, r, r, 10.0, math.pi, peak_val * 0.5]
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            popt, pcov = optimize.curve_fit(
-                _moffat_2d, xy, cutout_sub.ravel(),
-                p0=p0_moffat,
-                bounds=(bounds_lo, bounds_hi),
-                maxfev=500
-            )
+        popt = _curve_fit_bounded(_moffat_2d, _moffat_2d_jac, xy,
+                                  cutout_sub.ravel(), p0_moffat,
+                                  bounds_lo, bounds_hi)
 
         amp, cx, cy, alpha_x, alpha_y, beta, theta_rad, offset = popt
 
@@ -611,14 +821,9 @@ def fit_star_psf(data: np.ndarray,
             bounds_lo = [0, r - 3, r - 3, 0.5, 0.5, -math.pi, -peak_val * 0.5]
             bounds_hi = [peak_val * 2, r + 3, r + 3, r, r, math.pi, peak_val * 0.5]
 
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                popt, pcov = optimize.curve_fit(
-                    _gaussian_2d, xy, cutout_sub.ravel(),
-                    p0=p0_gauss,
-                    bounds=(bounds_lo, bounds_hi),
-                    maxfev=500
-                )
+            popt = _curve_fit_bounded(_gaussian_2d, _gaussian_2d_jac, xy,
+                                      cutout_sub.ravel(), p0_gauss,
+                                      bounds_lo, bounds_hi)
 
             amp, cx, cy, sigma_x, sigma_y, theta_rad, offset = popt
 
@@ -913,27 +1118,29 @@ def analyze_frame(filepath: str,
     # Extract plate scale
     plate_scale = _extract_plate_scale(header)
 
-    # Background estimation
+    # Background estimation (coarse grids, interpolated on demand)
     try:
-        bg_map, noise_map = estimate_background(data)
+        h_img, w_img = data.shape
+        bg_grid, noise_grid = _background_grids(
+            data, DEFAULT_MESH_SIZE, DEFAULT_SIGMA_CLIP_ITERS,
+            DEFAULT_SIGMA_CLIP_LOW, DEFAULT_SIGMA_CLIP_HIGH)
+        bg_map = _GridInterp(bg_grid, h_img, w_img)
+        noise_map = _GridInterp(noise_grid, h_img, w_img)
     except Exception as e:
         logger.warning("Background estimation failed for %s: %s",
                        os.path.basename(filepath), e)
         return _error_result(f"Background estimation error: {e}")
 
-    bg_level = float(np.median(bg_map))
-    bg_noise = float(np.median(noise_map))
+    bg_level = bg_map.median()
+    bg_noise = noise_map.median()
 
     if bg_noise <= 0:
         return _error_result("Zero background noise — blank or saturated frame")
 
     # Star detection
-    candidates = detect_stars(
-        data, bg_map, noise_map,
-        snr_threshold=snr_threshold,
-        edge_margin=edge_margin,
-        max_stars=max_stars,
-    )
+    candidates = _detect_peaks(
+        data, bg_map, noise_map, snr_threshold, edge_margin,
+        DEFAULT_SATURATION_FRACTION, DEFAULT_PEAK_SEP, max_stars)
 
     if len(candidates) == 0:
         elapsed = (time.perf_counter() - t0) * 1000.0
@@ -1061,6 +1268,36 @@ def _analyze_frame_wrapper(args: tuple) -> FrameQualityResult:
         )
 
 
+def _cap_workers_to_memory(filepaths: List[str], max_workers: int) -> int:
+    """Lower the worker count so that the frames in flight fit in free RAM.
+
+    One frame peaks at about 7x its 16-bit size on disk (the float32 image
+    plus the working arrays); compressed files (XISF, FITS.FZ) are assumed
+    to expand 3x. Without psutil the count is returned unchanged.
+    """
+    try:
+        import psutil
+        available = psutil.virtual_memory().available
+    except Exception:
+        return max_workers
+    biggest = 0
+    for fp in filepaths:
+        try:
+            size = os.path.getsize(fp)
+        except OSError:
+            continue
+        if fp.lower().endswith(('.xisf', '.fz')):
+            size *= 3
+        biggest = max(biggest, size)
+    per_worker = max(200 * 1024 * 1024, biggest * 7)
+    fit = int(available * 0.8 // per_worker)
+    capped = max(1, min(max_workers, fit))
+    if capped < max_workers:
+        logger.info("Quality analysis: %d worker(s) instead of %d (free RAM %.1f GB)",
+                    capped, max_workers, available / 1e9)
+    return capped
+
+
 def analyze_batch(filepaths: List[str],
                   max_workers: Optional[int] = None,
                   callback: Optional[Callable[[int, int, FrameQualityResult], None]] = None,
@@ -1107,6 +1344,8 @@ def analyze_batch(filepaths: List[str],
     if max_workers is None:
         cpu_count = os.cpu_count() or 4
         max_workers = max(1, cpu_count // 2)
+
+    max_workers = _cap_workers_to_memory(filepaths, max_workers)
 
     kwargs = {
         'snr_threshold': snr_threshold,
