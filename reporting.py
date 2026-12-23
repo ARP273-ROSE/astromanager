@@ -100,6 +100,7 @@ def init(data_dir, application=None, version=None) -> None:
     except Exception:
         log.warning("File d'attente des rapports indisponible", exc_info=True)
     _reglages = _lire_reglages()
+    threading.Thread(target=_prechauffer, name='rapports-machine', daemon=True).start()
 
 
 def _lire_kit() -> dict:
@@ -235,6 +236,30 @@ def _place_libre_go(dossier) -> float:
         return 0.0
 
 
+def _processeur() -> str:
+    """Le modèle du processeur, sans jamais faire attendre l'interface.
+
+    Sous Windows, platform.processor() interroge WMI : jusqu'à 15 s au premier
+    appel (gel de Perce-Neige le 13/12/2026 : l'appel partait du fil graphique,
+    à la fin d'un gel). La variable d'environnement dit la même chose, aussitôt.
+    """
+    if sys.platform == 'win32':
+        return (os.environ.get('PROCESSOR_IDENTIFIER') or '')[:60]
+    try:
+        return (platform.processor() or '')[:60]
+    except Exception:
+        return ''
+
+
+def _prechauffer() -> None:
+    """Remplit, hors du fil graphique, les caches de platform (WMI sous Windows)."""
+    try:
+        platform.uname()
+        _processeur()
+    except Exception:
+        pass
+
+
 def _machine() -> dict:
     """Le strict nécessaire pour reproduire un problème."""
     infos = {
@@ -248,7 +273,7 @@ def _machine() -> dict:
         'os_detail': platform.version(),
         'arch': platform.machine(),
         'python': platform.python_version(),
-        'processeur': (platform.processor() or '')[:60],
+        'processeur': _processeur(),
         'coeurs': os.cpu_count() or 0,
         'memoire_go': _memoire_vive_go(),
     }
@@ -574,6 +599,25 @@ def signaler_plantage(tb_texte: str, **champs) -> dict:
     return envoyer('plantage', traceback=tb_texte, resume=resume, **champs)
 
 
+# Sous Windows, faulthandler écrit aussi les exceptions que le système lève puis
+# rattrape lui-même : l'application continue, mais la trace reste dans le fichier
+# et partait au démarrage suivant comme un « crash ». Cas vu : MountMonitor
+# 14-15/12/2026, 0x8001010d = RPC_E_CANTCALLOUT_ININPUTSYNCCALL (appel COM/ASCOM
+# pendant un message d'entrée ; COM renvoie l'erreur à l'appelant, rien ne meurt).
+_EXCEPTIONS_RATTRAPEES = {'0x8001010d'}
+
+
+def _seulement_exceptions_rattrapees(texte: str) -> bool:
+    """Vrai si toutes les entêtes « Windows fatal exception » sont des codes rattrapés."""
+    import re
+    codes = re.findall(r'Windows fatal exception: code (0x[0-9a-fA-F]+)', texte)
+    if not codes:
+        return False
+    if re.search(r'Fatal Python error|Segmentation fault|access violation|stack overflow', texte, re.I):
+        return False
+    return all(c.lower() in _EXCEPTIONS_RATTRAPEES for c in codes)
+
+
 def relever_crash_natif(chemin_faulthandler) -> bool:
     """Ramasse la trace laissée par un crash côté C/Qt, s'il y en a une.
 
@@ -594,6 +638,9 @@ def relever_crash_natif(chemin_faulthandler) -> bool:
     except Exception:
         pass
     if not texte.strip():
+        return False
+    if _seulement_exceptions_rattrapees(texte):
+        log.info("Trace faulthandler ignorée (exception Windows rattrapée, pas un crash)")
         return False
     envoyer('crash_natif', trace=anonymiser(texte)[:8000],
             resume=texte.strip().splitlines()[0][:200])
@@ -656,6 +703,45 @@ class Vigie:
         # quand le blocage est natif (Simulateur Perce-Neige : fenêtre 3D
         # embarquée qui ne répond plus). Elle ne doit pas toucher à Qt.
         self.contexte = None
+        # Boucles modales natives : pendant un glisser-déposer (QDrag.exec),
+        # Windows garde la main et le minuteur ne bat plus, sans que
+        # l'interface soit figée (MusicOthèque 02 et 11/12/2026 : « gels » de
+        # 10 à 23 s = la souris tenait un morceau). `with vigie.pause():`
+        # pour les cas connus ; le glisser-déposer est aussi reconnu seul.
+        self._pauses = 0
+
+    def pause(self):
+        """`with vigie.pause():` autour d'une boucle modale native (glisser-déposer…)."""
+        vigie = self
+
+        class _Pause:
+            def __enter__(self):
+                vigie._pauses += 1
+                return vigie
+
+            def __exit__(self, *exc):
+                vigie._pauses -= 1
+                vigie._dernier = time.monotonic()
+                return False
+        return _Pause()
+
+    def _glisser_en_cours(self) -> bool:
+        """Le fil graphique est-il dans un glisser-déposer (QDrag.exec) ?"""
+        try:
+            import linecache
+            f = sys._current_frames().get(self._fil_gui)
+            for _ in range(3):
+                if f is None:
+                    return False
+                if f.f_code.co_name in ('startDrag', 'start_drag', 'demarrer_glisser'):
+                    return True
+                ligne = linecache.getline(f.f_code.co_filename, f.f_lineno).lower()
+                if 'drag' in ligne and '.exec' in ligne:
+                    return True
+                f = f.f_back
+        except Exception:
+            pass
+        return False
 
     def battre(self) -> None:
         """À appeler depuis le fil graphique, à intervalle régulier."""
@@ -694,6 +780,9 @@ class Vigie:
                     log.warning(
                         "Vigie sans battement : aucun appel a battre() depuis "
                         "le fil graphique. Surveillance des gels inactive.")
+                continue
+            if retard >= self.seuil and not self._signale and (self._pauses or self._glisser_en_cours()):
+                self._dernier = time.monotonic()      # boucle modale native, pas un gel
                 continue
             if retard >= self.seuil and not self._signale:
                 self._signale = True

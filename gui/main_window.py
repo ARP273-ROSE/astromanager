@@ -1838,6 +1838,16 @@ def main():
     window = AstroManagerWindow()
     window.show()
 
+    # Premier lancement : matplotlib fabrique la liste des polices du système (14 s sur un Mac mini, gel
+    # signalé le 21/12/2026, à l'ouverture d'un onglet à graphiques). On la prépare tout de suite, hors du
+    # fil graphique ; les lancements suivants la relisent en un instant.
+    def _prechauffer_matplotlib():
+        try:
+            import matplotlib.font_manager  # noqa: F401  (construit ou relit le cache des polices)
+        except Exception:
+            logger.debug("Préparation de matplotlib impossible", exc_info=True)
+    threading.Thread(target=_prechauffer_matplotlib, name='matplotlib-polices', daemon=True).start()
+
     try:
         import updater
         installe = bool(updater.is_packaged())
