@@ -378,6 +378,32 @@ _EMPLACEMENTS_RACINES = (
 _contexte_systeme = None
 
 
+def _sans_perimes(ctx):
+    """Le même contexte sans les certificats périmés du magasin. OpenSSL prend
+    le premier émetteur trouvé : une ancienne racine croisée restée dans le
+    magasin « CA » de Windows (ISRG Root X2, périmée le 15/09/2025) faisait
+    refuser une chaîne valide, et l'application se croyait à jour."""
+    import ssl
+    import time
+    maintenant = time.time()
+    bons, perimes = [], 0
+    for infos, brut in zip(ctx.get_ca_certs(), ctx.get_ca_certs(binary_form=True)):
+        try:
+            perime = ssl.cert_time_to_seconds(infos['notAfter']) < maintenant
+        except (KeyError, ValueError):
+            perime = False
+        if perime:
+            perimes += 1
+        else:
+            bons.append(brut)
+    if not perimes or not bons:
+        return ctx
+    # (réglages de create_default_context, sans relire le magasin du système)
+    propre = ssl.create_default_context(cadata=b''.join(bons))
+    log.info("%d certificat(s) périmé(s) du magasin du système écarté(s)", perimes)
+    return propre
+
+
 def contexte_tls():
     """Le contexte TLS du système, complété des racines de la distribution
     quand le Python embarqué n'en trouve aucune."""
@@ -400,6 +426,10 @@ def contexte_tls():
                 ctx.load_verify_locations(cafile=certifi.where())
             except Exception:
                 pass
+    try:
+        ctx = _sans_perimes(ctx)
+    except Exception as e:
+        log.info("Tri des certificats du système impossible : %s", e)
     _contexte_systeme = ctx
     return ctx
 

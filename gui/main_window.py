@@ -862,15 +862,39 @@ class AstroManagerWindow(QMainWindow):
             try:
                 import updater
                 info = updater.check(__version__)
-            except Exception:                 # ne jamais faire tomber l'app
-                info = None
+                if not info and updater.DERNIERE_ERREUR:
+                    info = {"erreur": updater.DERNIERE_ERREUR}
+            except Exception as e:            # ne jamais faire tomber l'app
+                info = {"erreur": str(e) or type(e).__name__}
             self._update_result_signal.emit(info, not silent)
 
         self._update_thread = threading.Thread(
             target=_worker, daemon=True, name='astromanager-maj')
         self._update_thread.start()
 
+    def _maj_non_verifiee(self, erreur: str) -> None:
+        """« Impossible de vérifier » n'est pas « à jour » (réseau coupé,
+        certificat refusé…) : le dire, et donner la page de téléchargement."""
+        import updater
+        box = QMessageBox(QMessageBox.Icon.Warning, self._tr("Updates", "Mises à jour"),
+                          self._tr(
+                              f"Could not check for a version newer than {__version__}.\n\n"
+                              "Check your connection, or open the download page.",
+                              f"Impossible de vérifier s'il existe une version plus récente que la {__version__}.\n\n"
+                              "Vérifiez votre connexion, ou ouvrez la page de téléchargement."), parent=self)
+        box.setDetailedText(erreur)
+        page = box.addButton(self._tr("Open the download page", "Ouvrir la page de téléchargement"), QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(self._tr("Later", "Plus tard"), QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is page:
+            QDesktopServices.openUrl(QUrl(f"https://github.com/{updater.REPO}/releases/latest"))
+
     def _on_update_result(self, info, manual):
+        if info and "erreur" in info:
+            self.status_bar.showMessage("")
+            if manual:
+                self._maj_non_verifiee(info["erreur"])
+            return
         L = self.lang
         title = self._tr("Updates", "Mises à jour")
         if not info:

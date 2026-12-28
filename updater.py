@@ -180,13 +180,23 @@ def notes_dans_la_langue(corps: str, langue: str) -> str:
     return blocs.get(langue) or blocs.get('en') or corps
 
 
+# Raison pour laquelle le dernier check() n'a RIEN PU VERIFIER ('' : verifie).
+# check() rend None dans les deux cas ; sans elle, une panne de reseau ou un
+# certificat refuse s'affichait « a jour ».
+DERNIERE_ERREUR = ''
+
+
 def check(current_version):
-    """Interroge GitHub. Renvoie un dict decrivant la mise a jour, ou None."""
+    """Interroge GitHub. Renvoie un dict decrivant la mise a jour, ou None
+    (voir DERNIERE_ERREUR : rien de neuf, ou verification impossible)."""
+    global DERNIERE_ERREUR
+    DERNIERE_ERREUR = ''
     if not current_version:
         # Version courante inconnue : toute comparaison serait fausse, et une
         # comparaison fausse se traduit chez l'utilisateur par une proposition
         # de mise a jour qui revient a chaque demarrage.
         log.info("Version courante inconnue : verification des mises a jour ignoree")
+        DERNIERE_ERREUR = 'version installee inconnue'
         return None
     if not REPO:
         log.info("Aucun depot de distribution declare : pas de mise a jour")
@@ -196,6 +206,7 @@ def check(current_version):
             data = json.load(r)
     except Exception as e:
         log.info("Verification des mises a jour impossible : %s", e)
+        DERNIERE_ERREUR = str(e) or type(e).__name__
         return None
 
     tag = (data.get('tag_name') or '').lstrip('vV')
