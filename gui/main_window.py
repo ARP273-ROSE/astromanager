@@ -29,6 +29,38 @@ logger = logging.getLogger(__name__)
 from core import __version__
 
 
+# Onglets qui chargent matplotlib dès leur construction (vérifié par tests/test_gels.py).
+_MATPLOTLIB_TABS = frozenset((
+    'image_viewer_tab', 'cross_section_tab', 'analytics_tab',
+    'sky_chart_tab', 'calendar_tab', 'mount_tab'))
+
+_fonts_ready = threading.Event()
+_fonts_thread = None
+
+
+def _warm_up_matplotlib():
+    """Prépare, hors du fil graphique, la liste des polices de matplotlib.
+
+    Au premier lancement matplotlib interroge le système (14 s relevées sur macOS,
+    system_profiler). Tant que ce n'est pas fini, importer matplotlib dans le
+    fil graphique l'arrêterait sur le verrou d'import : les onglets à
+    graphiques attendent `_fonts_ready` avant d'être construits.
+    """
+    global _fonts_thread
+    if _fonts_thread is not None:
+        return
+
+    def _load():
+        try:
+            import matplotlib.font_manager  # noqa: F401  (construit ou relit le cache des polices)
+        except Exception:
+            logger.debug("Préparation de matplotlib impossible", exc_info=True)
+        finally:
+            _fonts_ready.set()
+    _fonts_thread = threading.Thread(target=_load, name='matplotlib-polices', daemon=True)
+    _fonts_thread.start()
+
+
 class _LazyTab(QWidget):
     """Placeholder of a tab: the real widget is created by build()."""
 
@@ -39,9 +71,21 @@ class _LazyTab(QWidget):
         self._cls = cls
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
+        self._waiting = None
+
+    def show_waiting(self, text):
+        """Say why the tab is still empty."""
+        if self._waiting is None:
+            self._waiting = QLabel(text)
+            self._waiting.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._layout.addWidget(self._waiting)
 
     def build(self):
         import importlib
+        if self._waiting is not None:
+            self._layout.removeWidget(self._waiting)
+            self._waiting.deleteLater()
+            self._waiting = None
         try:
             widget = getattr(importlib.import_module('gui.tabs.' + self._module), self._cls)()
         except Exception as e:
@@ -244,14 +288,25 @@ class AstroManagerWindow(QMainWindow):
             inner.currentChanged.connect(self._on_tab_changed)
             self.tab_widget.addTab(inner, self._tr(group_en, group_fr))
 
+        _warm_up_matplotlib()
         last = self.config.get('ui.last_tab', '')
         if last in self._lazy_tabs:
             self.show_tab(last)
         self._build_tab(self._current_tab_attr())
         QTimer.singleShot(200, self._build_next_tab)
 
-    def _build_tab(self, attr):
-        """Build the tab ``attr`` if needed and return its widget (or None)."""
+    def _build_tab(self, attr, wait=False):
+        """Build the tab ``attr`` if needed and return its widget (or None).
+
+        A tab with charts is not built before matplotlib is ready: it says so
+        and `_build_next_tab` builds it later. ``wait=True`` builds it anyway.
+        """
+        if (not wait and attr in _MATPLOTLIB_TABS and not _fonts_ready.is_set()
+                and attr in self.__dict__.get('_lazy_tabs', {})):
+            self._lazy_tabs[attr].show_waiting(self._tr(
+                "Preparing the charts (first launch only)…",
+                "Préparation des graphiques (premier lancement seulement)…"))
+            return None
         holder = self.__dict__.get('_lazy_tabs', {}).pop(attr, None)
         if holder is None:
             return self.__dict__.get(attr)
@@ -262,20 +317,24 @@ class AstroManagerWindow(QMainWindow):
 
     def _build_next_tab(self):
         """Build one pending tab, then schedule the next one."""
-        for attr in self._tab_order:
-            if attr in self._lazy_tabs:
+        # L'onglet à l'écran d'abord : il a pu attendre matplotlib.
+        for attr in [self._current_tab_attr()] + self._tab_order:
+            if attr in self._lazy_tabs and (
+                    attr not in _MATPLOTLIB_TABS or _fonts_ready.is_set()):
                 self._build_tab(attr)
                 QTimer.singleShot(20, self._build_next_tab)
                 return
+        if self._lazy_tabs:             # ne restent que des onglets à graphiques
+            QTimer.singleShot(200, self._build_next_tab)
 
     def _build_all_tabs(self):
         for attr in list(self._lazy_tabs):
-            self._build_tab(attr)
+            self._build_tab(attr, wait=True)
 
     def __getattr__(self, name):
         # Un onglet pas encore construit l'est à la première utilisation.
         if name in self.__dict__.get('_lazy_tabs', ()):
-            widget = self._build_tab(name)
+            widget = self._build_tab(name, wait=True)
             if widget is not None:
                 return widget
         raise AttributeError(name)
@@ -1861,16 +1920,6 @@ def main():
 
     window = AstroManagerWindow()
     window.show()
-
-    # Premier lancement : matplotlib fabrique la liste des polices du système (14 s sur un Mac mini, gel
-    # signalé le 21/12/2026, à l'ouverture d'un onglet à graphiques). On la prépare tout de suite, hors du
-    # fil graphique ; les lancements suivants la relisent en un instant.
-    def _prechauffer_matplotlib():
-        try:
-            import matplotlib.font_manager  # noqa: F401  (construit ou relit le cache des polices)
-        except Exception:
-            logger.debug("Préparation de matplotlib impossible", exc_info=True)
-    threading.Thread(target=_prechauffer_matplotlib, name='matplotlib-polices', daemon=True).start()
 
     try:
         import updater

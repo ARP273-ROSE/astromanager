@@ -12,6 +12,8 @@
 - Clean-up: the old stand-alone window and interactive prompts of the analysis engine, which nothing
   could reach any more, are removed (3,800 lines, including a code path that installed packages with
   `pip`), together with about 160 unused imports across the application.
+- **First launch: the window no longer freezes** while matplotlib lists the fonts of the system (14 s
+  seen on macOS). The tabs with charts are built once the list is ready and say so meanwhile.
 
 ## 1.5.5 — 2026-12-07
 
