@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import platform
+import re
 import sys
 import threading
 import time
@@ -164,7 +165,6 @@ def anonymiser(texte: str | None) -> str:
     """
     if not texte:
         return ''
-    import re
     texte = str(texte)
     # Nom de la machine et nom d'utilisateur : jamais transmis (repris de
     # Coupole), même hors d'un chemin (« Connexion à MON-PC refusée »).
@@ -318,9 +318,9 @@ def _borner(valeur, profondeur=0):
     if isinstance(valeur, str):
         return anonymiser(valeur[-CHAMP_MAX:] if len(valeur) > CHAMP_MAX else valeur)
     if profondeur > 4:
-        return str(valeur)[:200]
+        return anonymiser(str(valeur))[:200]
     if isinstance(valeur, dict):
-        return {str(k)[:80]: _borner(v, profondeur + 1) for k, v in list(valeur.items())[:100]}
+        return {anonymiser(str(k))[:80]: _borner(v, profondeur + 1) for k, v in list(valeur.items())[:100]}
     if isinstance(valeur, (list, tuple)):
         return [_borner(v, profondeur + 1) for v in list(valeur)[:200]]
     if isinstance(valeur, (int, float, bool)) or valeur is None:
@@ -577,8 +577,10 @@ def vider_file() -> int:
     envoyes = 0
     for f in fichiers:
         try:
-            charge = f.read_bytes()
-        except Exception:
+            charge = _relire_anonyme(f)
+        except Exception as e:
+            # Illisible ou impossible à anonymiser : il ne part pas.
+            log.info("Rapport en attente non transmis (%s)", type(e).__name__)
             continue
         if _poster(charge):
             f.unlink(missing_ok=True)
@@ -589,6 +591,38 @@ def vider_file() -> int:
     if envoyes:
         log.info("%d rapport(s) en attente transmis", envoyes)
     return envoyes
+
+
+def _relire_anonyme(f: Path) -> bytes:
+    """Le rapport en attente, repassé par l'anonymisation d'aujourd'hui : il a
+    pu être écrit par une version qui transmettait encore le nom du poste ou
+    des chemins personnels. Lève une exception s'il est illisible."""
+    rapport = json.loads(f.read_text(encoding='utf-8'))
+    if not isinstance(rapport, dict):
+        raise ValueError('rapport inattendu')
+    ancien = rapport.pop('poste', None)
+    propre = _borner(rapport)
+    if ancien is not None:
+        if ((_lire_kit().get('rapports') or {}).get('poste') or 'machine') == 'installation':
+            if not re.fullmatch(r'install-[0-9a-f]{12}', str(ancien)):
+                # Le nom d'alors, même si la machine a changé de nom depuis.
+                if len(str(ancien)) > 2:
+                    propre = _masquer(propre, str(ancien))
+                ancien = _identifiant_installation()
+        propre['poste'] = ancien
+    return json.dumps(propre, ensure_ascii=False).encode('utf-8')
+
+
+def _masquer(valeur, nom: str):
+    """Remplace un nom de machine partout dans une structure."""
+    if isinstance(valeur, str):
+        return re.sub(r'(?<![A-Za-z0-9])%s(?![A-Za-z0-9])' % re.escape(nom), '<poste>',
+                      valeur, flags=re.IGNORECASE)
+    if isinstance(valeur, dict):
+        return {_masquer(c, nom): _masquer(v, nom) for c, v in valeur.items()}
+    if isinstance(valeur, list):
+        return [_masquer(v, nom) for v in valeur]
+    return valeur
 
 
 def _borner_file() -> None:
@@ -650,7 +684,6 @@ def _seulement_exceptions_rattrapees(texte: str) -> bool:
     """Vrai si TOUTES les entêtes de la trace sont des codes rattrapés. Une seule
     autre (« int divide by zero », « page error », « Fatal Python error »...)
     et c'est un vrai plantage, même précédé d'une exception sans suite."""
-    import re
     entetes = re.findall(r'^(?:Windows fatal exception|Fatal Python error): .*$', texte, re.M)
     return bool(entetes) and all(
         (m := re.fullmatch(r'Windows fatal exception: code (0x[0-9a-fA-F]+)\s*', e))
