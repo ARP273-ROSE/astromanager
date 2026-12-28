@@ -556,15 +556,13 @@ def vider_file() -> int:
     except Exception:
         return 0
 
-    # Les plus vieux d'abord, mais on ne garde que les plus récents — MÊME
-    # sans accord d'envoi : sinon la file d'un utilisateur qui a refusé
-    # grossissait sans fin (Simulateur Perce-Neige, 2026).
-    limite = time.time() - AGE_MAX
-    for vieux in fichiers[:-FILE_MAX] if len(fichiers) > FILE_MAX else []:
-        vieux.unlink(missing_ok=True)
-    fichiers = sorted(_dossier.glob('*.json'))
     if consentement() is not True:
-        for f in fichiers:
+        # Rien ne partira : on borne quand même (nombre et âge), sinon la file
+        # d'un utilisateur qui a refusé grossissait sans fin (Simulateur
+        # Perce-Neige, 2026).
+        limite = time.time() - AGE_MAX
+        _borner_file()
+        for f in _dossier.glob('*.json'):
             try:
                 if f.stat().st_mtime < limite:
                     f.unlink(missing_ok=True)
@@ -572,12 +570,13 @@ def vider_file() -> int:
                 pass
         return 0
 
+    # L'envoi d'abord, quel que soit l'âge : un certificat refusé a bloqué des
+    # files entières pendant des semaines, et l'ancien ménage effaçait ces
+    # rapports sans les avoir jamais envoyés. Seul un rapport transmis est
+    # effacé ; ce qui reste est borné par le nombre, les plus récents gardés.
     envoyes = 0
     for f in fichiers:
         try:
-            if f.stat().st_mtime < limite:
-                f.unlink(missing_ok=True)
-                continue
             charge = f.read_bytes()
         except Exception:
             continue
@@ -585,10 +584,20 @@ def vider_file() -> int:
             f.unlink(missing_ok=True)
             envoyes += 1
         else:
-            break  # réseau absent : inutile d'insister sur les suivants
+            break  # réseau absent ou 429 : le reste attendra
+    _borner_file()
     if envoyes:
         log.info("%d rapport(s) en attente transmis", envoyes)
     return envoyes
+
+
+def _borner_file() -> None:
+    """Garde les FILE_MAX rapports les plus récents."""
+    for vieux in sorted(_dossier.glob('*.json'))[:-FILE_MAX]:
+        try:
+            vieux.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 def reprendre_file_en_fond() -> None:
@@ -638,14 +647,14 @@ _EXCEPTIONS_RATTRAPEES = {'0x8001010d'}
 
 
 def _seulement_exceptions_rattrapees(texte: str) -> bool:
-    """Vrai si toutes les entêtes « Windows fatal exception » sont des codes rattrapés."""
+    """Vrai si TOUTES les entêtes de la trace sont des codes rattrapés. Une seule
+    autre (« int divide by zero », « page error », « Fatal Python error »...)
+    et c'est un vrai plantage, même précédé d'une exception sans suite."""
     import re
-    codes = re.findall(r'Windows fatal exception: code (0x[0-9a-fA-F]+)', texte)
-    if not codes:
-        return False
-    if re.search(r'Fatal Python error|Segmentation fault|access violation|stack overflow', texte, re.I):
-        return False
-    return all(c.lower() in _EXCEPTIONS_RATTRAPEES for c in codes)
+    entetes = re.findall(r'^(?:Windows fatal exception|Fatal Python error): .*$', texte, re.M)
+    return bool(entetes) and all(
+        (m := re.fullmatch(r'Windows fatal exception: code (0x[0-9a-fA-F]+)\s*', e))
+        and m.group(1).lower() in _EXCEPTIONS_RATTRAPEES for e in entetes)
 
 
 def relever_crash_natif(chemin_faulthandler) -> bool:
@@ -756,22 +765,26 @@ class Vigie:
         return _Pause()
 
     def _glisser_en_cours(self) -> bool:
-        """Le fil graphique est-il dans un glisser-déposer (QDrag.exec) ?"""
+        """Le fil graphique attend-il dans un glisser-déposer natif ?
+
+        Seule compte la ligne où il se trouve : `….exec(` d'un glisser, ou
+        l'appel au `startDrag` de Qt, qui l'exécute. Le reste d'une fonction
+        startDrag (préparer l'image, lire une base...) ou un dépôt traité
+        pendant le glisser peut figer pour de bon : ce sont de vrais gels."""
         try:
             import linecache
             f = sys._current_frames().get(self._fil_gui)
-            for _ in range(3):
-                if f is None:
-                    return False
-                if f.f_code.co_name in ('startDrag', 'start_drag', 'demarrer_glisser'):
-                    return True
-                ligne = linecache.getline(f.f_code.co_filename, f.f_lineno).lower()
-                if 'drag' in ligne and '.exec' in ligne:
-                    return True
-                f = f.f_back
+            if f is None:
+                return False
+            ligne = linecache.getline(f.f_code.co_filename, f.f_lineno)
+            ligne = ligne.split('#')[0].lower()
+            if '.startdrag(' in ligne:
+                return True
+            return '.exec' in ligne and (
+                'drag' in ligne
+                or f.f_code.co_name in ('startDrag', 'start_drag', 'demarrer_glisser'))
         except Exception:
-            pass
-        return False
+            return False
 
     def battre(self) -> None:
         """À appeler depuis le fil graphique, à intervalle régulier."""
@@ -796,7 +809,18 @@ class Vigie:
 
     def _boucle(self) -> None:
         while self._actif:
+            avant, calcul = time.monotonic(), time.process_time()
             time.sleep(self.periode)
+            ecart = time.monotonic() - avant
+            if (ecart > self.periode + self.seuil / 2 and not self._signale
+                    and time.process_time() - calcul < ecart / 2):
+                # La vigie elle-même a dormi bien trop longtemps, sans que le
+                # programme calcule : l'ordinateur était en veille. On repart
+                # de zéro ; un vrai gel sera signalé un seuil plus tard. (Un
+                # calcul natif qui garde le verrou de Python retarde aussi la
+                # vigie, mais il consomme du processeur : lui reste un gel.)
+                self._dernier = time.monotonic()
+                continue
             retard = time.monotonic() - self._dernier
             if not self._deja_battu:
                 # Rien ne bat : ce n'est pas un gel, c'est un branchement
