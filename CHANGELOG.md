@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.5.6 — 2026-12-28
 
+- Updates blocked on some Windows PCs: an old expired certificate in the Windows store made the check fail, and the application reported it was “up to date”. Expired certificates are now set aside, backup roots ship with the application (verification always stays on), and a failure says “Could not check”, with a button to the download page. If your old version offers nothing, install this one once by hand.
+- More accurate incident reports: a real crash is no longer left out, the computer going to sleep is no longer taken for a freeze, and reports left waiting are sent instead of being erased.
 - **Tools → Clear Header Cache**: empties the cache of headers kept by the analysis.
 - The count of analysed files is the number of light frames on one core as on several (it counted
   every file, calibration included, when a single worker was used).
